@@ -6,9 +6,10 @@
 
 ## 运行
 
-1. 安装 [Godot 4.8](https://godotengine.org/)。
-2. 用 Godot 打开本目录下的 `project.godot`。
-3. 运行主场景 `scn/Main.tscn`。
+1. 安装 [Godot 4.8](https://godotengine.org/) 和 Go。
+2. 启动后台：进入 `server/`，运行 `start_server.bat`，或执行 `go run ./cmd/server`。
+3. 用 Godot 打开 `game/project.godot`。
+4. 运行主场景 `scn/Main.tscn`。单机可直接开战；联网需要先启动后台。
 
 建议使用 Forward+ / Vulkan。窗口默认 1280×720。
 
@@ -48,16 +49,18 @@
 ## 目录
 
 ```text
-scn/Main.tscn          主场景
-scripts/               游戏逻辑
-models/                坦克 GLB 模型
-textures/              地面、砖墙、树木等贴图
-project.godot          Godot 项目配置
+game/                  游戏客户端（Godot）
+game/project.godot     Godot 项目配置
+game/scn/Main.tscn     主场景
+game/scripts/          游戏逻辑
+game/models/           坦克与场景模型
+game/textures/         地面、砖墙、树木等贴图
+server/                联网后台（Go）
 ```
 
 ## 第三方素材
 
-`textures/` 中的草地、泥土、砖、金属、冰、树皮和叶片贴图来自 [ambientCG](https://ambientcg.com/)，按 CC0 提供。这些素材仍遵循其原始授权，不因本仓库许可证而改变。
+`game/textures/` 中的草地、泥土、砖、金属、冰、树皮和叶片贴图来自 [ambientCG](https://ambientcg.com/)，按 CC0 提供。这些素材仍遵循其原始授权，不因本仓库许可证而改变。
 
 坦克模型由项目作者提供。
 

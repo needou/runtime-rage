@@ -1,14 +1,14 @@
 # Godot 4
-.godot/
-*.translation
+game/.godot/
+game/*.translation
 
 # Local tooling / downloads
-_tex_dl/
-_shots/
-_perf.gd.uid
-_perf2.gd.uid
-dist/
-*.blend1
+game/_tex_dl/
+game/_shots/
+game/_perf.gd.uid
+game/_perf2.gd.uid
+game/dist/
+game/*.blend1
 
 # OS
 Thumbs.db
