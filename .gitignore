@@ -8,7 +8,7 @@ game/_shots/
 game/_perf.gd.uid
 game/_perf2.gd.uid
 game/dist/
-game/*.blend1
+*.blend1
 
 # OS
 Thumbs.db
