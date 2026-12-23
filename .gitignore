@@ -1,0 +1,14 @@
+# Godot 4
+.godot/
+*.translation
+
+# Local tooling / downloads
+_tex_dl/
+_shots/
+_perf.gd.uid
+_perf2.gd.uid
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
