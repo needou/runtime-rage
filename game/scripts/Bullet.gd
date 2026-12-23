@@ -60,15 +60,14 @@ func _physics_process(delta: float) -> void:
 	if tile == Global.Tile.BRICK and Global.brick_mask[t.x][t.y] != 0:
 		if deals_damage:
 			_damage_brick(t.x, t.y)
+		elif Global.game:
+			Global.game.spawn_brick_hit(global_position)
 		_destroy()
 		return
 	if tile == Global.Tile.STEEL:
 		if Global.game:
 			Global.game.spawn_spark(global_position)
 		_destroy()
-		return
-
-	if not deals_damage:
 		return
 
 	if Global.game:
@@ -80,6 +79,10 @@ func _physics_process(delta: float) -> void:
 			if hit_ids.has(tank.get_instance_id()):
 				continue
 			if (tank.global_position - global_position).length() < 0.95:
+				Global.game.spawn_hit(global_position, damage >= 36.0, freeze)
+				if not deals_damage:
+					_destroy()
+					return
 				if owner_tank != null and owner_tank.is_player:
 					tank.last_hit_by_player = true
 					Global.game.reward_player_hit(tank, damage)
@@ -99,10 +102,12 @@ func _physics_process(delta: float) -> void:
 		var base: Base = Global.game.get_base(Global.enemy_team(team))
 		if base != null and is_instance_valid(base) and base.alive:
 			if (base.global_position - global_position).length() < 1.9:
-				base.take_damage(damage, team)
-				if owner_tank != null and owner_tank.is_player:
-					Global.game.reward_player_base_hit(damage)
-				Global.game.notify_base_hp(base.team, base.hp)
+				Global.game.spawn_hit(global_position, true)
+				if deals_damage:
+					base.take_damage(damage, team)
+					if owner_tank != null and owner_tank.is_player:
+						Global.game.reward_player_base_hit(damage)
+					Global.game.notify_base_hp(base.team, base.hp)
 				_destroy()
 				return
 
@@ -121,6 +126,7 @@ func _damage_brick(c: int, r: int) -> void:
 	if Global.game:
 		Global.game.update_brick_visual(c, r)
 		Global.game.notify_brick(c, r)
+		Global.game.spawn_brick_hit(global_position)
 
 
 func _destroy() -> void:

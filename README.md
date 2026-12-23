@@ -19,7 +19,8 @@
 | --- | --- |
 | 选择坦克 | 角色选择界面点击对应卡片 |
 | 移动 | 鼠标右键点击地面 |
-| 攻击 | 鼠标左键点击敌人，或朝地面开火 |
+| 选择目标 | 鼠标右键点击坦克或基地，目标脚下会出现选中圈 |
+| 攻击 | 鼠标左键点击敌人，或朝地面开火；右键点敌人也会攻击 |
 | 技能 | `Q` `W` `E` `R` |
 | 平移视角 | 鼠标移到屏幕边缘 |
 | 缩放视角 | 滚轮 |
@@ -44,7 +45,8 @@
 - 地图 64×64 格，蓝方基地在左下，红方基地在右上。
 - 砖墙可被炮弹打碎，钢墙不可破坏。
 - 水域阻挡坦克，树林提供遮挡。
-- 双方基地周围有自动防御炮塔。
+- 双方基地周围有自动防御炮塔和围栏。每局两侧基地各自有概率出现高地，带坡度。
+- 自己的坦克脚下有光环。右键可点选坦克或基地，目标脚下会出现选中圈。
 
 ## 目录
 
@@ -61,6 +63,12 @@ server/                联网后台（Go）
 ## 第三方素材
 
 `game/textures/` 中的草地、泥土、砖、金属、冰、树皮和叶片贴图来自 [ambientCG](https://ambientcg.com/)，按 CC0 提供。这些素材仍遵循其原始授权，不因本仓库许可证而改变。
+
+`game/audio/` 中的战斗音效来自 [Kenney](https://kenney.nl/) 的 Impact Sounds 与 Sci-fi Sounds，按 CC0 提供。界面点击音来自 Kenney [Interface Sounds](https://kenney.nl/assets/interface-sounds)，同样按 CC0 提供。
+
+背景音乐同样为 CC0：选坦克 / 大厅使用 ElectronicFreaker 的 [SpacyLoop](https://opengameart.org/content/spacyloop)，战斗使用 gmason 的 [Tense Future Loop](https://opengameart.org/content/tense-future-loop)。
+
+界面中文使用 SIL OFL 免费字体：正文为 Adobe [思源黑体](https://github.com/adobe-fonts/source-han-sans)，标题为 atelierAnchor [得意黑](https://github.com/atelier-anchor/smiley-sans)。
 
 坦克模型由项目作者提供。
 

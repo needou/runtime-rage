@@ -33,10 +33,41 @@ uniform sampler2D grass_rough : repeat_enable, filter_linear_mipmap;
 uniform sampler2D dirt_albedo : source_color, repeat_enable, filter_linear_mipmap;
 uniform sampler2D dirt_normal : hint_normal, repeat_enable, filter_linear_mipmap;
 uniform sampler2D dirt_rough : repeat_enable, filter_linear_mipmap;
+uniform vec3 blue_base = vec3(-57.0, 0.0, 57.0);
+uniform vec3 red_base = vec3(57.0, 0.0, -57.0);
+uniform float blue_peak = 2.55;
+uniform float red_peak = 2.85;
 varying vec3 world_pos;
+varying vec3 slope_n;
+
+float hill_h(vec2 p, vec2 c, float peak) {
+	float d = distance(p, c);
+	if (d <= 6.8) {
+		return peak;
+	}
+	if (d >= 12.6) {
+		return 0.0;
+	}
+	float t = (d - 6.8) / 5.8;
+	t = t * t * (3.0 - 2.0 * t);
+	return peak * (1.0 - t);
+}
+
+float highland(vec2 p) {
+	return max(hill_h(p, blue_base.xz, blue_peak), hill_h(p, red_base.xz, red_peak));
+}
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float h = highland(world_pos.xz);
+	VERTEX.y += h;
+	world_pos.y += h;
+	float e = 0.45;
+	float h_l = highland(world_pos.xz + vec2(-e, 0.0));
+	float h_r = highland(world_pos.xz + vec2(e, 0.0));
+	float h_d = highland(world_pos.xz + vec2(0.0, -e));
+	float h_u = highland(world_pos.xz + vec2(0.0, e));
+	slope_n = normalize(vec3(h_l - h_r, 2.0 * e, h_d - h_u));
 }
 
 void fragment() {
@@ -48,8 +79,14 @@ void fragment() {
 	vec3 grass_c = texture(grass_albedo, uv).rgb;
 	vec3 dirt_c = texture(dirt_albedo, uv * 1.15).rgb;
 	ALBEDO = mix(grass_c, dirt_c, path);
+	float hill = highland(world_pos.xz);
+	float hill_mask = smoothstep(0.02, 0.42, hill);
+	float slope = 1.0 - clamp(slope_n.y, 0.0, 1.0);
+	ALBEDO = mix(ALBEDO, dirt_c * vec3(0.90, 0.84, 0.72), hill_mask * 0.72);
+	ALBEDO = mix(ALBEDO, dirt_c * vec3(0.78, 0.70, 0.55), clamp(slope * 2.4, 0.0, 1.0) * 0.55);
+	NORMAL = normalize((VIEW_MATRIX * vec4(slope_n, 0.0)).xyz);
 	NORMAL_MAP = mix(texture(grass_normal, uv).rgb, texture(dirt_normal, uv * 1.15).rgb, path);
-	NORMAL_MAP_DEPTH = 0.85;
+	NORMAL_MAP_DEPTH = 0.55;
 	ROUGHNESS = mix(texture(grass_rough, uv).r, texture(dirt_rough, uv * 1.15).r, path);
 	METALLIC = 0.0;
 	SPECULAR = 0.25;
@@ -171,6 +208,7 @@ func _build_materials() -> void:
 	ground_mat.set_shader_parameter("dirt_albedo", _tex("dirt_albedo.jpg"))
 	ground_mat.set_shader_parameter("dirt_normal", _tex("dirt_normal.jpg"))
 	ground_mat.set_shader_parameter("dirt_rough", _tex("dirt_rough.jpg"))
+	sync_highland()
 
 	var shader := Shader.new()
 	shader.code = WATER_SHADER
@@ -178,6 +216,15 @@ func _build_materials() -> void:
 	water_mat.shader = shader
 	water_mat.set_shader_parameter("albedo_tex", _tex("water.png"))
 	water_mat.set_shader_parameter("normal_tex", _tex("water_normal.png"))
+
+
+func sync_highland() -> void:
+	if ground_mat == null:
+		return
+	ground_mat.set_shader_parameter("blue_base", Global.base_flat_pos(Global.Team.BLUE))
+	ground_mat.set_shader_parameter("red_base", Global.base_flat_pos(Global.Team.RED))
+	ground_mat.set_shader_parameter("blue_peak", float(Global.highland_height[0]))
+	ground_mat.set_shader_parameter("red_peak", float(Global.highland_height[1]))
 
 
 func tick(delta: float) -> void:

@@ -23,9 +23,14 @@ var slot_box: VBoxContainer
 var current_room: Dictionary = {}
 
 
+var login_card: Panel
+var lobby_card: Panel
+var room_card: Panel
+
+
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	size = Vector2(VIEW_W, VIEW_H)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_login()
 	_build_lobby()
 	_build_room()
@@ -37,14 +42,17 @@ func _ready() -> void:
 	Net.game_started.connect(_on_game_started)
 	Net.game_resumed.connect(_on_game_resumed)
 	Net.net_error.connect(_on_net_error)
+	get_viewport().size_changed.connect(_relayout)
+	_relayout()
 
 
 func _build_login() -> void:
 	login_panel = _full_panel()
 	add_child(login_panel)
-	var card := _card(Vector2(410, 150), Vector2(460, 400))
+	var card := _card(Vector2(410, 150), Vector2(460, 470))
+	login_card = card
 	login_panel.add_child(card)
-	card.add_child(_label("联网对战", Vector2(0, 24), 36, C_GOLD, 460, 48, HORIZONTAL_ALIGNMENT_CENTER))
+	card.add_child(_title("联网对战", Vector2(0, 24), 36, C_GOLD, 460, 48, HORIZONTAL_ALIGNMENT_CENTER))
 	card.add_child(_label("输入手机号即可登录，验证码随便填", Vector2(0, 78), 16, C_MUTED, 460, 28, HORIZONTAL_ALIGNMENT_CENTER))
 	card.add_child(_label("手机号", Vector2(50, 130), 16, C_TEXT, 120, 24))
 	phone_edit = _edit(Vector2(50, 158), "例如 13800000001")
@@ -53,8 +61,8 @@ func _build_login() -> void:
 	code_edit = _edit(Vector2(50, 238), "任意数字")
 	card.add_child(code_edit)
 	card.add_child(_btn("获取验证码", Vector2(50, 292), Vector2(170, 42), _on_sms))
-	card.add_child(_btn("登录", Vector2(240, 292), Vector2(170, 42), _on_login))
-	card.add_child(_btn("单机作战", Vector2(50, 346), Vector2(360, 36), _on_offline))
+	card.add_child(_btn("登录", Vector2(240, 292), Vector2(170, 42), _on_login, "confirm"))
+	card.add_child(_btn("单机作战", Vector2(50, 346), Vector2(360, 36), _on_offline, "confirm"))
 	status_label = _label("", Vector2(30, 430), 15, C_GOLD, 400, 40, HORIZONTAL_ALIGNMENT_CENTER)
 	card.add_child(status_label)
 
@@ -63,23 +71,29 @@ func _build_lobby() -> void:
 	lobby_panel = _full_panel()
 	add_child(lobby_panel)
 	var card := _card(Vector2(240, 70), Vector2(800, 580))
+	lobby_card = card
 	lobby_panel.add_child(card)
-	card.add_child(_label("选择房间", Vector2(0, 18), 32, C_GOLD, 800, 44, HORIZONTAL_ALIGNMENT_CENTER))
+	card.add_child(_title("选择房间", Vector2(0, 18), 32, C_GOLD, 800, 44, HORIZONTAL_ALIGNMENT_CENTER))
 	card.add_child(_label("每边最多 5 人，空位由房主决定是否放 AI", Vector2(0, 62), 16, C_MUTED, 800, 26, HORIZONTAL_ALIGNMENT_CENTER))
 	room_list = ItemList.new()
 	room_list.position = Vector2(40, 110)
 	room_list.size = Vector2(720, 340)
+	GameFonts.apply_ui(room_list)
+	room_list.item_selected.connect(func(_idx: int) -> void:
+		Global.play_ui("click")
+	)
 	card.add_child(room_list)
 	card.add_child(_btn("刷新", Vector2(40, 470), Vector2(160, 44), func() -> void: Net.list_rooms()))
 	card.add_child(_btn("创建房间", Vector2(220, 470), Vector2(180, 44), func() -> void: Net.create_room()))
-	card.add_child(_btn("加入房间", Vector2(420, 470), Vector2(180, 44), _on_join))
-	card.add_child(_btn("单机作战", Vector2(620, 470), Vector2(140, 44), _on_offline))
+	card.add_child(_btn("加入房间", Vector2(420, 470), Vector2(180, 44), _on_join, "confirm"))
+	card.add_child(_btn("单机作战", Vector2(620, 470), Vector2(140, 44), _on_offline, "confirm"))
 
 
 func _build_room() -> void:
 	room_panel = _full_panel()
 	add_child(room_panel)
 	var card := _card(Vector2(180, 50), Vector2(920, 620))
+	room_card = card
 	room_panel.add_child(card)
 	room_info = _label("", Vector2(30, 16), 18, C_TEXT, 860, 36, HORIZONTAL_ALIGNMENT_LEFT)
 	card.add_child(room_info)
@@ -92,8 +106,8 @@ func _build_room() -> void:
 	for i in range(4):
 		var role := i
 		card.add_child(_btn(ROLE_NAMES[i], Vector2(30 + i * 160, 516), Vector2(150, 40), func() -> void: Net.set_role(role)))
-	card.add_child(_btn("开始战斗", Vector2(680, 460), Vector2(200, 44), func() -> void: Net.start_match()))
-	card.add_child(_btn("离开房间", Vector2(680, 516), Vector2(200, 40), func() -> void: Net.leave_room()))
+	card.add_child(_btn("开始战斗", Vector2(680, 460), Vector2(200, 44), func() -> void: Net.start_match(), "confirm"))
+	card.add_child(_btn("离开房间", Vector2(680, 516), Vector2(200, 40), func() -> void: Net.leave_room(), "back"))
 
 
 func _on_sms() -> void:
@@ -206,11 +220,36 @@ func _add_team_slots(units: Array, team: int, host: bool) -> void:
 			var make_ai := not bool(u.get("ai", false))
 			btn.text = "设为 AI" if make_ai else "清空"
 			btn.custom_minimum_size = Vector2(100, 28)
+			GameFonts.apply_ui(btn)
+			Global.bind_ui_click(btn)
 			btn.pressed.connect(func() -> void:
 				Net.set_ai(team, slot, make_ai, 0)
 			)
 			row.add_child(btn)
 		slot_box.add_child(row)
+
+
+func _relayout() -> void:
+	var vp := get_viewport().get_visible_rect().size
+	if vp.x < 2.0:
+		vp = Vector2(VIEW_W, VIEW_H)
+	for panel in [login_panel, lobby_panel, room_panel]:
+		if panel == null:
+			continue
+		panel.position = Vector2.ZERO
+		panel.size = vp
+		for child in panel.get_children():
+			if child is ColorRect:
+				child.size = vp
+	_center_card(login_card, vp)
+	_center_card(lobby_card, vp)
+	_center_card(room_card, vp)
+
+
+func _center_card(card: Panel, vp: Vector2) -> void:
+	if card == null:
+		return
+	card.position = Vector2((vp.x - card.size.x) * 0.5, (vp.y - card.size.y) * 0.5)
 
 
 func _full_panel() -> Control:
@@ -245,6 +284,13 @@ func _label(text: String, pos: Vector2, size_pt: int, color: Color, w: float, h:
 	l.horizontal_alignment = align
 	l.add_theme_font_size_override("font_size", size_pt)
 	l.add_theme_color_override("font_color", color)
+	GameFonts.apply_ui(l)
+	return l
+
+
+func _title(text: String, pos: Vector2, size_pt: int, color: Color, w: float, h: float, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+	var l := _label(text, pos, size_pt, color, w, h, align)
+	GameFonts.apply_display(l)
 	return l
 
 
@@ -253,13 +299,16 @@ func _edit(pos: Vector2, placeholder: String) -> LineEdit:
 	e.position = pos
 	e.size = Vector2(360, 40)
 	e.placeholder_text = placeholder
+	GameFonts.apply_ui(e)
 	return e
 
 
-func _btn(text: String, pos: Vector2, size: Vector2, cb: Callable) -> Button:
+func _btn(text: String, pos: Vector2, size: Vector2, cb: Callable, sound: String = "click") -> Button:
 	var b := Button.new()
 	b.text = text
 	b.position = pos
 	b.size = size
+	Global.bind_ui_click(b, sound)
 	b.pressed.connect(cb)
+	GameFonts.apply_ui(b)
 	return b

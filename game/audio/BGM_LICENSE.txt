@@ -1,0 +1,15 @@
+Background music used by Steel Rift. All tracks are CC0 / public domain.
+
+bgm_select.ogg
+  Title: SpacyLoop
+  Author: ElectronicFreaker
+  Source: https://opengameart.org/content/spacyloop
+  License: CC0 1.0
+  Note: Space-age electronic loop, used for lobby and tank select.
+
+bgm_battle.ogg
+  Title: Tense Future Loop
+  Author: gmason
+  Source: https://opengameart.org/content/tense-future-loop
+  License: CC0 1.0
+  Note: Futuristic tense loop with bass and percussion, used during battle.

@@ -8,6 +8,20 @@ static func cast(caster: Tank, skill: Dictionary, point: Vector3, target: Node) 
 	var duration: float = skill.get("duration", 0.0)
 	var range: float = skill.get("range", 0.0)
 
+	if Global.game:
+		var sfx := "skill"
+		match type:
+			TankConfig.SkillType.SHIELD:
+				sfx = "shield"
+			TankConfig.SkillType.HEAL:
+				sfx = "heal"
+			TankConfig.SkillType.DASH:
+				sfx = "dash"
+			TankConfig.SkillType.AOE, TankConfig.SkillType.ULTIMATE:
+				sfx = "skill"
+		var col: Color = caster.config.get("color", Color(0.8, 0.85, 1.0))
+		Global.game.spawn_skill_fx(sfx, caster.global_position, col)
+
 	match type:
 		TankConfig.SkillType.PROJECTILE:
 			_cast_projectile(caster, skill, point, target)
@@ -65,6 +79,8 @@ static func _explode(caster: Tank, point: Vector3, radius: float, value: float) 
 		if not is_instance_valid(tank) or not tank.alive or tank.team == caster.team:
 			continue
 		if tank.global_position.distance_to(point) <= radius:
+			if Global.game:
+				Global.game.spawn_hit(tank.global_position + Vector3(0, 0.6, 0), value >= 80.0)
 			_hit_tank(caster, tank, value * caster.damage_mult)
 	var base: Base = Global.game.get_base(Global.enemy_team(caster.team))
 	if base != null and is_instance_valid(base) and base.alive:
@@ -168,6 +184,8 @@ static func _cast_channel(caster: Tank, skill: Dictionary) -> void:
 				if not is_instance_valid(tank) or not tank.alive or tank.team == caster.team:
 					continue
 				if tank.global_position.distance_to(caster.global_position) <= radius:
+					if Global.game:
+						Global.game.spawn_hit(tank.global_position + Vector3(0, 0.6, 0))
 					_hit_tank(caster, tank, value)
 	)
 

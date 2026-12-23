@@ -34,6 +34,7 @@ func set_target(t: Node3D) -> void:
 	follow_player = true
 	if target:
 		focus = target.global_position
+		focus.y = Global.terrain_height(focus)
 		global_position = focus + offset * zoom
 
 
@@ -42,13 +43,19 @@ func focus_on(pos: Vector3) -> void:
 	follow_player = false
 	focus.x = clampf(pos.x, -bound_x, bound_x)
 	focus.z = clampf(pos.z, -bound_z, bound_z)
+	focus.y = Global.terrain_height(focus)
 
 
-## 回到玩家并恢复跟随
+## 回到玩家并立刻切到坦克视野
 func focus_player() -> void:
 	follow_player = true
 	if target and is_instance_valid(target):
 		focus = target.global_position
+		focus.x = clampf(focus.x, -bound_x, bound_x)
+		focus.z = clampf(focus.z, -bound_z, bound_z)
+		focus.y = Global.terrain_height(focus)
+		global_position = focus + offset * zoom
+		look_at(focus + Vector3(0, 0.35, -1.5), Vector3.UP)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -92,6 +99,7 @@ func _process(delta: float) -> void:
 
 	focus.x = clampf(focus.x, -bound_x, bound_x)
 	focus.z = clampf(focus.z, -bound_z, bound_z)
+	focus.y = Global.terrain_height(focus)
 
 	var desired := focus + offset * zoom
 	global_position = global_position.lerp(desired, 1.0 - exp(-follow_speed * delta))
@@ -100,7 +108,7 @@ func _process(delta: float) -> void:
 		shake = maxf(0.0, shake - delta * 2.5)
 		global_position += Vector3(randf_range(-1, 1), randf_range(-0.5, 0.5), randf_range(-1, 1)) * shake
 
-	look_at(focus + Vector3(0, 0, -1.5), Vector3.UP)
+	look_at(focus + Vector3(0, 0.35, -1.5), Vector3.UP)
 
 
 func _over_minimap(mp: Vector2) -> bool:

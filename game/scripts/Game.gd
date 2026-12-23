@@ -31,6 +31,7 @@ var nature: NatureAssets
 var vision: Node3D
 const _VisionFog := preload("res://scripts/VisionFog.gd")
 var _tree_groups: Dictionary = {}  # 树型 -> [Transform3D]，用于 MultiMesh 批处理
+var _tree_instances: Array = []
 
 var move_marker: Node3D = null
 var attack_marker: Node3D = null
@@ -46,9 +47,16 @@ var is_host: bool = false
 var _sync_timer: float = 0.0
 var _units_by_id: Dictionary = {}
 var gold: int = 200
+var player_paint: Color = Color(0.55, 0.62, 0.48)
 var creep_timer: float = 8.0
 var creep_seq: int = 0
 const _Creep := preload("res://scripts/Creep.gd")
+const _CombatFX := preload("res://scripts/CombatFX.gd")
+const _AudioFX := preload("res://scripts/AudioFX.gd")
+const _AudioBGM := preload("res://scripts/AudioBGM.gd")
+var combat_fx: Node = null
+var audio_fx: Node = null
+var audio_bgm: Node = null
 const SHOP := {
 	"armor": {"name": "装甲板", "cost": 150, "desc": "生命上限 +80"},
 	"damage": {"name": "穿甲弹", "cost": 180, "desc": "攻击 +8"},
@@ -56,9 +64,14 @@ const SHOP := {
 	"range": {"name": "瞄准镜", "cost": 170, "desc": "射程 +1.5"},
 	"heal": {"name": "维修包", "cost": 80, "desc": "立即回复 150 生命"},
 }
+var owned_gear: Dictionary = {"armor": 0, "damage": 0, "speed": 0, "range": 0}
+const RESPAWN_TIME := 5.0
+var respawn_left: float = -1.0
+var respawn_point: Vector3 = Vector3.ZERO
 
 
 func _ready() -> void:
+	Global._pin_primary_fullscreen()
 	randomize()
 	Global.game = self
 	boot_overlay = BootOverlay.new()
@@ -84,6 +97,8 @@ func _boot_async() -> void:
 	await get_tree().process_frame
 	_set_boot(0.56, "LOADING")
 	Global.init_map()
+	if nature:
+		nature.sync_highland()
 	_tree_groups.clear()
 	_build_level_map()
 	await get_tree().process_frame
@@ -111,6 +126,8 @@ func _boot_async() -> void:
 		await boot_overlay.finish()
 		boot_overlay = null
 	boot_ready = true
+	if audio_bgm:
+		audio_bgm.play_select()
 
 
 func _set_boot(ratio: float, stage: String) -> void:
@@ -195,6 +212,10 @@ func _build_world() -> void:
 	fx_root = Node3D.new(); fx_root.name = "FX"; world.add_child(fx_root)
 	boundary_root = Node3D.new(); boundary_root.name = "BoundaryForest"; world.add_child(boundary_root)
 	vision = _VisionFog.new(); vision.name = "VisionFog"; world.add_child(vision)
+	combat_fx = _CombatFX.new(); combat_fx.name = "CombatFX"; add_child(combat_fx)
+	combat_fx.setup(fx_root)
+	audio_fx = _AudioFX.new(); audio_fx.name = "AudioFX"; add_child(audio_fx)
+	audio_bgm = _AudioBGM.new(); audio_bgm.name = "AudioBGM"; add_child(audio_bgm)
 
 	Global.terrain_root = terrain_root
 	Global.tank_root = tank_root
@@ -208,9 +229,28 @@ func _build_world() -> void:
 	ui_layer = CanvasLayer.new(); ui_layer.name = "UI"; add_child(ui_layer)
 	hud = HUD.new(); hud.name = "HUD"; ui_layer.add_child(hud)
 	minimap = Minimap.new(); minimap.name = "Minimap"
-	minimap.position = Vector2(1280 - 210 - 18, 720 - 210 - 18)
 	ui_layer.add_child(minimap)
+	_place_minimap()
 	minimap.visible = false
+	get_viewport().size_changed.connect(_place_minimap)
+
+
+func _place_minimap() -> void:
+	if minimap == null:
+		return
+	var rect := Rect2(8, 494, 210, 210)
+	if hud and hud.has_method("get_minimap_rect"):
+		rect = hud.get_minimap_rect()
+	minimap.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	minimap.offset_left = 0.0
+	minimap.offset_top = 0.0
+	minimap.offset_right = 0.0
+	minimap.offset_bottom = 0.0
+	if minimap.has_method("set_panel_size"):
+		minimap.set_panel_size(rect.size.x)
+	else:
+		minimap.size = rect.size
+	minimap.position = rect.position
 
 
 func _build_environment() -> void:
@@ -276,9 +316,12 @@ func _build_ground() -> void:
 	var plane := PlaneMesh.new()
 	var span := float(Global.MAP_COLS + 22) * Global.TILE_SIZE
 	plane.size = Vector2(span, span)
+	plane.subdivide_width = 160
+	plane.subdivide_depth = 160
 	ground.mesh = plane
 	ground.material_override = nature.ground_mat
 	ground.position.y = -0.02
+	ground.extra_cull_margin = 6.0
 	world.add_child(ground)
 
 
@@ -289,8 +332,31 @@ func _connect_signals() -> void:
 
 
 # ---------------------------------------------------------------- 战场构建
-func _build_battlefield() -> void:
-	Global.init_map()
+func _clear_battlefield() -> void:
+	terrain_nodes.clear()
+	if terrain_root:
+		for child in terrain_root.get_children():
+			child.free()
+	if boundary_root:
+		for child in boundary_root.get_children():
+			child.free()
+	for inst in _tree_instances:
+		if is_instance_valid(inst):
+			inst.free()
+	_tree_instances.clear()
+	_tree_groups.clear()
+	for team in bases.keys():
+		var b = bases[team]
+		if is_instance_valid(b):
+			b.free()
+	bases.clear()
+
+
+func _build_battlefield(highland_seed: int = -1) -> void:
+	_clear_battlefield()
+	Global.init_map(highland_seed)
+	if nature:
+		nature.sync_highland()
 	_tree_groups.clear()
 	_build_level_map()
 	_build_terrain_visuals()
@@ -352,8 +418,8 @@ func _build_level_map() -> void:
 func _clear_spawn_areas() -> void:
 	# 基地周围留出空地（含出兵与回城补给区）
 	for base_tile in [Global.BLUE_BASE_TILE, Global.RED_BASE_TILE]:
-		for c in range(base_tile.x - 4, base_tile.x + 5):
-			for r in range(base_tile.y - 4, base_tile.y + 5):
+		for c in range(base_tile.x - 6, base_tile.x + 7):
+			for r in range(base_tile.y - 6, base_tile.y + 7):
 				if Global.in_bounds(c, r) and Global.get_tile(c, r) != Global.Tile.BASE:
 					Global.set_tile(c, r, Global.Tile.EMPTY)
 	# 保证两基地之间的对角主通道大致通畅（Dota1 的大路感）
@@ -497,6 +563,7 @@ func _collect_tree(pos: Vector3, boundary: bool) -> void:
 	var tilt_x: float = deg_to_rad(randf_range(-3.0, 3.0))
 	var tilt_z: float = deg_to_rad(randf_range(-3.0, 3.0))
 	var b := Basis().rotated(Vector3.UP, yaw).rotated(Vector3.RIGHT, tilt_x).rotated(Vector3.FORWARD, tilt_z)
+	pos.y = Global.terrain_height(pos)
 	list.append(Transform3D(b, pos).scaled(Vector3(s, s, s)))
 
 
@@ -515,6 +582,8 @@ func _finalize_trees() -> void:
 		foliage_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world.add_child(trunk_mi)
 		world.add_child(foliage_mi)
+		_tree_instances.append(trunk_mi)
+		_tree_instances.append(foliage_mi)
 
 
 func _build_boundary_forest() -> void:
@@ -570,18 +639,25 @@ func start_battle(role: int) -> void:
 	spawn_count = 0
 	spawn_timer = 2.0
 	gold = 200
+	owned_gear = {"armor": 0, "damage": 0, "speed": 0, "range": 0}
 	creep_timer = 6.0
 	creep_seq = 0
+	respawn_left = -1.0
 	hud.hide_character_select()
 	if lobby:
 		lobby.visible = false
 	minimap.visible = true
+	_place_minimap()
 	if vision:
 		vision.set_active(true)
+	_build_battlefield(-1)
 	_spawn_player(Global.BLUE_BASE_TILE + Vector2i(2, -2), Global.Team.BLUE, player_role, Net.user_id)
 	if hud:
 		hud.set_gold(gold)
+		hud.set_inventory(owned_gear)
 	hud.show_message("战斗开始！", 2.0)
+	if audio_bgm:
+		audio_bgm.play_battle()
 
 
 func start_online_battle(payload: Dictionary) -> void:
@@ -596,14 +672,18 @@ func start_online_battle(payload: Dictionary) -> void:
 	spawn_count = 0
 	spawn_timer = 9999.0
 	gold = 200
+	owned_gear = {"armor": 0, "damage": 0, "speed": 0, "range": 0}
 	creep_timer = 6.0
 	creep_seq = 0
+	respawn_left = -1.0
 	hud.hide_character_select()
 	if lobby:
 		lobby.visible = false
 	minimap.visible = true
+	_place_minimap()
 	if vision:
 		vision.set_active(true)
+	_build_battlefield(int(payload.get("seed", 777)))
 	_units_by_id.clear()
 	var units: Array = payload.get("units", [])
 	var you := str(payload.get("you", Net.user_id))
@@ -616,7 +696,10 @@ func start_online_battle(payload: Dictionary) -> void:
 		hud.set_role(player_role)
 	if hud:
 		hud.set_gold(gold)
+		hud.set_inventory(owned_gear)
 	hud.show_message("联网战斗开始！", 2.0)
+	if audio_bgm:
+		audio_bgm.play_battle()
 	if vision:
 		vision.tick(0.0, self)
 		_apply_fog_visibility()
@@ -665,6 +748,8 @@ func _spawn_player(tile: Vector2i, team: int = Global.Team.BLUE, role: int = -1,
 	player = Player.new()
 	tank_root.add_child(player)
 	player.setup(team, role, true)
+	if player.has_method("set_paint"):
+		player.set_paint(player_paint)
 	player.net_id = uid if uid != "" else "local-player"
 	player.global_position = Global.tile_to_world(tile.x, tile.y)
 	tank_list.append(player)
@@ -767,6 +852,9 @@ func spawn_explosion(pos: Vector3, radius: float = 2.2) -> void:
 	tw.tween_property(mi, "scale", Vector3(radius, radius, radius), 0.4)
 	tw.parallel().tween_property(mat, "albedo_color", Color(1.0, 0.25, 0.05, 0.0), 0.4)
 	tw.tween_callback(fx.queue_free)
+	if combat_fx:
+		combat_fx.explosion(pos, radius)
+	play_sfx("explode" if radius >= 2.8 else "death", pos)
 	camera_rig.add_shake(0.3)
 
 
@@ -789,6 +877,9 @@ func spawn_spark(pos: Vector3) -> void:
 	tw.tween_property(mi, "scale", Vector3(2.0, 2.0, 2.0), 0.22)
 	tw.parallel().tween_property(mat, "albedo_color", Color(1, 0.6, 0.2, 0.0), 0.22)
 	tw.tween_callback(fx.queue_free)
+	if combat_fx:
+		combat_fx.hit(pos, Color(1.0, 0.9, 0.45))
+	play_sfx("steel", pos)
 
 
 func spawn_ring(pos: Vector3, radius: float, color: Color) -> void:
@@ -813,6 +904,39 @@ func spawn_ring(pos: Vector3, radius: float, color: Color) -> void:
 	tw.tween_property(fx, "scale", Vector3(1.15, 1.0, 1.15), 0.45)
 	tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.45)
 	tw.tween_callback(fx.queue_free)
+	if combat_fx:
+		combat_fx.skill_burst(pos, color, radius)
+
+
+func play_sfx(key: String, pos: Vector3, volume_db: float = 0.0) -> void:
+	if audio_fx:
+		audio_fx.play_at(key, pos, volume_db)
+
+
+func spawn_muzzle(pos: Vector3, dir: Vector3, team: int, heavy: bool = false) -> void:
+	var color := Color(1.0, 0.9, 0.4) if team == Global.Team.BLUE else Color(1.0, 0.45, 0.28)
+	if combat_fx:
+		combat_fx.muzzle(pos, dir, color)
+	play_sfx("fire_heavy" if heavy else "fire", pos, 1.0 if heavy else 0.0)
+
+
+func spawn_hit(pos: Vector3, heavy: bool = false, ice: bool = false) -> void:
+	var color := Color(0.55, 0.85, 1.0) if ice else Color(1.0, 0.72, 0.28)
+	if combat_fx:
+		combat_fx.hit(pos, color, heavy)
+	play_sfx("ice" if ice else ("hit_heavy" if heavy else "hit"), pos)
+
+
+func spawn_brick_hit(pos: Vector3) -> void:
+	if combat_fx:
+		combat_fx.debris(pos, Color(0.62, 0.4, 0.24))
+	play_sfx("brick", pos, 0.0)
+
+
+func spawn_skill_fx(kind: String, pos: Vector3, color: Color) -> void:
+	if combat_fx:
+		combat_fx.skill_burst(pos, color, 2.2)
+	play_sfx(kind, pos)
 
 
 func is_world_visible(pos: Vector3) -> bool:
@@ -858,7 +982,7 @@ func show_move_marker(point: Vector3) -> void:
 	if move_marker and is_instance_valid(move_marker):
 		move_marker.queue_free()
 	move_marker = Node3D.new()
-	move_marker.position = point + Vector3(0, 0.08, 0)
+	move_marker.position = Global.with_terrain_height(point) + Vector3(0, 0.08, 0)
 	var mi := MeshInstance3D.new()
 	var torus := TorusMesh.new()
 	torus.inner_radius = 0.35
@@ -881,34 +1005,88 @@ func show_move_marker(point: Vector3) -> void:
 
 
 func show_attack_marker(target: Node) -> void:
+	show_select_marker(target, true)
+
+
+func show_select_marker(target: Node, hostile: bool = true) -> void:
 	if attack_marker and is_instance_valid(attack_marker):
 		attack_marker.queue_free()
+		attack_marker = null
 	if target == null or not is_instance_valid(target):
 		return
 	attack_marker = Node3D.new()
 	fx_root.add_child(attack_marker)
+	var col := Color(1.0, 0.32, 0.22) if hostile else Color(0.35, 0.95, 0.55)
+	var emit := Color(1.0, 0.18, 0.12) if hostile else Color(0.2, 0.9, 0.4)
+	var is_base := target is Base
+	var inner := 2.85 if is_base else 1.18
+	var outer := 3.18 if is_base else 1.42
 	var mi := MeshInstance3D.new()
 	var torus := TorusMesh.new()
-	torus.inner_radius = 0.6
-	torus.outer_radius = 0.72
+	torus.inner_radius = inner
+	torus.outer_radius = outer
 	mi.mesh = torus
 	mi.rotation.x = PI / 2.0
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(1.0, 0.3, 0.25)
-	mat.emission = Color(1.0, 0.2, 0.15)
-	mat.emission_energy = 1.0
+	mat.albedo_color = col
+	mat.emission = emit
+	mat.emission_energy = 3.2
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mi.material_override = mat
 	attack_marker.add_child(mi)
-	var tw := create_tween()
-	tw.tween_interval(0.6)
-	tw.tween_callback(func() -> void:
-		if is_instance_valid(attack_marker):
-			attack_marker.queue_free()
-	)
+	var ring2 := MeshInstance3D.new()
+	var torus2 := TorusMesh.new()
+	torus2.inner_radius = outer + 0.12
+	torus2.outer_radius = outer + 0.22
+	ring2.mesh = torus2
+	ring2.rotation.x = PI / 2.0
+	ring2.position.y = 0.04
+	var mat2 := StandardMaterial3D.new()
+	mat2.albedo_color = col
+	mat2.emission = emit
+	mat2.emission_energy = 1.1
+	ring2.material_override = mat2
+	attack_marker.add_child(ring2)
+	var bracket_r := outer + 0.38
+	for i in range(4):
+		var ang := float(i) * TAU / 4.0 + PI / 4.0
+		var bracket := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.42 if is_base else 0.28, 0.08, 0.12)
+		bracket.mesh = box
+		bracket.position = Vector3(cos(ang) * bracket_r, 0.08, sin(ang) * bracket_r)
+		bracket.rotation.y = -ang
+		bracket.material_override = mat
+		attack_marker.add_child(bracket)
+	var beam := MeshInstance3D.new()
+	var beam_mesh := CylinderMesh.new()
+	beam_mesh.top_radius = 0.055
+	beam_mesh.bottom_radius = 0.11
+	beam_mesh.height = 3.2 if is_base else 1.9
+	beam.mesh = beam_mesh
+	beam.position.y = beam_mesh.height * 0.5 + 0.2
+	var beam_mat := StandardMaterial3D.new()
+	beam_mat.albedo_color = Color(col.r, col.g, col.b, 0.35)
+	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	beam_mat.emission = emit
+	beam_mat.emission_energy = 2.0
+	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	beam.material_override = beam_mat
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	attack_marker.add_child(beam)
 	var tracker := ProcessNode.new()
-	tracker.setup(func(_d: float) -> void:
-		if is_instance_valid(target) and is_instance_valid(attack_marker):
-			attack_marker.global_position = target.global_position + Vector3(0, 0.1, 0)
+	tracker.setup(func(d: float) -> void:
+		if not is_instance_valid(target) or not is_instance_valid(attack_marker):
+			if is_instance_valid(attack_marker):
+				attack_marker.queue_free()
+			attack_marker = null
+			return
+		if target.get("alive") == false:
+			attack_marker.queue_free()
+			attack_marker = null
+			return
+		attack_marker.global_position = target.global_position + Vector3(0, 0.12, 0)
+		attack_marker.rotate_y(d * 1.8)
 	)
 	attack_marker.add_child(tracker)
 
@@ -920,12 +1098,13 @@ func delay_call(delay: float, callback: Callable) -> void:
 
 # ---------------------------------------------------------------- 事件
 func _on_player_killed() -> void:
-	if player:
-		var p := player
-		player = null
-		var base_tile: Vector2i = Global.BLUE_BASE_TILE if local_team == Global.Team.BLUE else Global.RED_BASE_TILE
-		p.schedule_respawn(Global.tile_to_world(base_tile.x + (2 if local_team == Global.Team.BLUE else -2), base_tile.y + (-2 if local_team == Global.Team.BLUE else 2)))
-	hud.show_message("坦克被摧毁，5秒后复活", 2.5)
+	player = null
+	var base_tile: Vector2i = Global.BLUE_BASE_TILE if local_team == Global.Team.BLUE else Global.RED_BASE_TILE
+	respawn_point = Global.tile_to_world(base_tile.x + (2 if local_team == Global.Team.BLUE else -2), base_tile.y + (-2 if local_team == Global.Team.BLUE else 2))
+	respawn_left = RESPAWN_TIME
+	if hud:
+		hud.set_player_dead(respawn_left)
+		hud.show_message("坦克被摧毁，%d秒后复活" % int(RESPAWN_TIME), 2.5)
 
 
 func _on_base_destroyed(team: int) -> void:
@@ -937,6 +1116,7 @@ func _on_base_destroyed(team: int) -> void:
 
 func _on_game_over(winner: int) -> void:
 	state = 2
+	respawn_left = -1.0
 	var text := "胜利！敌方基地已摧毁" if winner == local_team else "失败！我方基地被摧毁"
 	hud.show_message(text, 6.0)
 	hud.show_result(winner == local_team)
@@ -962,7 +1142,18 @@ func _process(delta: float) -> void:
 	if creep_timer <= 0.0:
 		creep_timer = 16.0
 		_spawn_creep_wave()
-	if player and is_instance_valid(player):
+	if respawn_left >= 0.0:
+		respawn_left = maxf(0.0, respawn_left - delta)
+		if hud:
+			hud.set_player_dead(respawn_left)
+			hud.set_gold(gold)
+		if respawn_left <= 0.0:
+			respawn_left = -1.0
+			if state == 1:
+				respawn_player(respawn_point)
+			if hud:
+				hud.clear_player_dead()
+	elif player and is_instance_valid(player):
 		hud.set_combat_info(player)
 		hud.set_gold(gold)
 
@@ -970,9 +1161,27 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if state != 1:
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_B:
-		if hud:
-			hud.toggle_shop()
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_B:
+				if hud:
+					hud.toggle_shop()
+			KEY_SPACE:
+				if camera_rig:
+					camera_rig.focus_player()
+				get_viewport().set_input_as_handled()
+			KEY_F9:
+				if hud:
+					hud.toggle_map_info()
+			KEY_F10:
+				if hud:
+					hud.toggle_menu()
+			KEY_F11:
+				if hud:
+					hud.toggle_allies()
+			KEY_F12:
+				if hud:
+					hud.toggle_intel()
 
 
 func reward_player_hit(target: Node, damage: float) -> void:
@@ -1027,8 +1236,11 @@ func buy_item(item_id: String) -> void:
 			player.base_range += 1.5
 		"heal":
 			player.heal(150.0)
+	if owned_gear.has(item_id):
+		owned_gear[item_id] = int(owned_gear[item_id]) + 1
 	if hud:
 		hud.set_gold(gold)
+		hud.set_inventory(owned_gear)
 		hud.show_message("已购买 " + str(item.name), 1.2)
 
 
@@ -1075,7 +1287,8 @@ func _spawn_creep_from_net(payload: Dictionary) -> void:
 	_spawn_creep(int(payload.get("team", 0)), true, uid)
 	var node = _units_by_id.get(uid, null)
 	if node:
-		node.global_position = Vector3(float(payload.get("x", 0.0)), 0.0, float(payload.get("z", 0.0)))
+		var snap_pos := Vector3(float(payload.get("x", 0.0)), 0.0, float(payload.get("z", 0.0)))
+		node.global_position = Global.with_terrain_height(snap_pos)
 		node.net_target = node.global_position
 
 
@@ -1088,6 +1301,8 @@ func resume_online_battle(payload: Dictionary) -> void:
 		is_host = str(payload.get("host_id", "")) == Net.user_id
 		local_team = int(payload.get("team", local_team))
 	_on_snapshot(payload.get("tanks", []))
+	if audio_bgm:
+		audio_bgm.play_battle()
 	if hud:
 		hud.show_message("已重新连接战场", 2.0)
 
@@ -1210,6 +1425,7 @@ func _on_net_event(payload: Dictionary) -> void:
 		var dir := Vector3(float(payload.get("dx", 0.0)), float(payload.get("dy", 0.0)), float(payload.get("dz", 1.0)))
 		b.setup(pos, dir, int(payload.get("team", 0)), float(payload.get("damage", 10.0)), float(payload.get("speed", 18.0)), int(payload.get("pierce", 0)), bool(payload.get("freeze", false)), null)
 		b.deals_damage = false
+		spawn_muzzle(pos, dir, int(payload.get("team", 0)), float(payload.get("damage", 10.0)) >= 36.0)
 	elif kind == "brick":
 		var c := int(payload.get("c", 0))
 		var r := int(payload.get("r", 0))

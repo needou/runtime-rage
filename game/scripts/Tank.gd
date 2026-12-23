@@ -115,6 +115,16 @@ func _build_visual() -> void:
 	inst.scale = Vector3(1.05, 1.05, 1.05)
 
 
+func set_paint(tint: Color) -> void:
+	for child in get_children():
+		if child is Node3D and child != _halo_safe():
+			body_mat = _tint_paint(child, tint)
+
+
+func _halo_safe() -> Node:
+	return get_node_or_null("SelfHalo")
+
+
 func _tint_paint(root: Node3D, tint: Color) -> StandardMaterial3D:
 	var result: StandardMaterial3D = null
 	for node in _all_descendants(root):
@@ -153,6 +163,7 @@ func _physics_process(delta: float) -> void:
 	if puppet:
 		if net_target != Vector3.ZERO:
 			global_position = global_position.lerp(Vector3(net_target.x, global_position.y, net_target.z), 1.0 - exp(-12.0 * delta))
+		_snap_to_terrain()
 		return
 	_update_timers(delta)
 	_regen(delta)
@@ -172,6 +183,7 @@ func _physics_process(delta: float) -> void:
 			_chase_repath_cd = 0.4
 
 	_follow_path(delta)
+	_snap_to_terrain()
 
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
 	if attack_target != null and _target_distance(attack_target) <= base_range:
@@ -184,14 +196,30 @@ func _physics_process(delta: float) -> void:
 # ---------------------------------------------------------------- 移动
 func set_move_target(point: Vector3) -> void:
 	point.y = 0.0
+	var here := Vector2(global_position.x, global_position.z)
+	var dest := Vector2(point.x, point.z)
+	# 已经站在目标点附近时，重复点击不应再起步，否则会原地蹭动。
+	if dest.distance_to(here) <= 0.25:
+		stop_moving()
+		move_target = point
+		return
 	var from := Global.world_to_tile(global_position)
 	var to := Global.world_to_tile(point)
+	if from == to:
+		path = [to]
+		path_index = 0
+		move_target = point
+		has_move_target = true
+		return
 	path = Pathfinder.find_path(from, to)
 	path_index = 0
+	# A* 路径包含当前格。人已经在这格上时，先走回格子中心会起步回拉；连点同一位置就会来回抖。
+	if path.size() > 1 and path[0] == from:
+		path_index = 1
 	if path.size() > 0:
 		path[path.size() - 1] = to
 	move_target = point
-	has_move_target = path.size() > 0
+	has_move_target = path.size() > 0 and path_index < path.size()
 
 
 func stop_moving() -> void:
@@ -236,6 +264,10 @@ func _follow_path(delta: float) -> void:
 		elif _stuck_repath_cd <= 0.0:
 			set_move_target(move_target)
 			_stuck_repath_cd = 0.45
+
+
+func _snap_to_terrain() -> void:
+	global_position.y = Global.terrain_height(global_position)
 
 
 func _dir_from_delta(d: Vector3) -> int:
@@ -293,6 +325,7 @@ func _fire_at(target: Node, damage: float, p_speed: float, pierce: int, freeze: 
 	b.setup(start, dir, team, damage, p_speed, pierce, freeze, self)
 	_play_fire_anim()
 	if Global.game:
+		Global.game.spawn_muzzle(start, dir, team, damage >= 36.0 or freeze)
 		Global.game.notify_local_fire(self, start, dir, damage, p_speed, pierce, freeze)
 
 
@@ -303,6 +336,7 @@ func fire_direction(dir: Vector3, damage: float, p_speed: float, pierce: int, fr
 	b.setup(start, dir.normalized(), team, damage, p_speed, pierce, freeze, self)
 	_play_fire_anim()
 	if Global.game:
+		Global.game.spawn_muzzle(start, dir.normalized(), team, damage >= 36.0 or freeze)
 		Global.game.notify_local_fire(self, start, dir.normalized(), damage, p_speed, pierce, freeze)
 
 

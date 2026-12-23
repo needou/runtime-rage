@@ -4,6 +4,8 @@ game/*.translation
 
 # Local tooling / downloads
 game/_tex_dl/
+game/_sfx_dl/
+game/_bgm_dl/
 game/_shots/
 game/_perf.gd.uid
 game/_perf2.gd.uid
