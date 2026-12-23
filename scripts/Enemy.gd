@@ -6,7 +6,11 @@ var _retarget_timer: float = 0.0
 
 
 func setup_enemy(p_role: int) -> void:
-	setup(Global.Team.RED, p_role, false)
+	setup_ai(Global.Team.RED, p_role)
+
+
+func setup_ai(p_team: int, p_role: int) -> void:
+	setup(p_team, p_role, false)
 	_retarget_timer = 0.0
 
 
@@ -25,12 +29,18 @@ func _pick_target() -> void:
 		return
 	if taunted and attack_target != null and is_instance_valid(attack_target):
 		return
-	var player: Player = Global.game.player
-	if player != null and is_instance_valid(player) and player.alive:
-		var d := global_position.distance_to(player.global_position)
-		if d < 16.0:
-			set_attack_target(player)
-			return
-	var base: Base = Global.game.get_base(Global.Team.BLUE)
+	var best: Node = null
+	var best_dist := 16.0
+	for t in Global.game.tank_list:
+		if not is_instance_valid(t) or not t.alive or t.team == team:
+			continue
+		var d := global_position.distance_to(t.global_position)
+		if d < best_dist:
+			best_dist = d
+			best = t
+	if best != null:
+		set_attack_target(best)
+		return
+	var base: Base = Global.game.get_base(Global.enemy_team(team))
 	if base != null and is_instance_valid(base) and base.alive:
 		set_attack_target(base)

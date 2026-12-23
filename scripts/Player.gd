@@ -75,6 +75,8 @@ func _handle_left_click(screen_pos: Vector2, ground_point: Vector3) -> void:
 	for t in Global.game.tank_list:
 		if not is_instance_valid(t) or not t.alive or t.team == team:
 			continue
+		if Global.game and not Global.game.is_world_visible(t.global_position):
+			continue
 		if cam:
 			var sp := cam.unproject_position(t.global_position + Vector3(0, 0.8, 0))
 			var d := sp.distance_to(screen_pos)
@@ -83,7 +85,7 @@ func _handle_left_click(screen_pos: Vector2, ground_point: Vector3) -> void:
 				best = t
 	if best == null:
 		var base: Base = Global.game.get_base(Global.enemy_team(team))
-		if base != null and is_instance_valid(base) and base.alive and cam:
+		if base != null and is_instance_valid(base) and base.alive and cam and Global.game.is_world_visible(base.global_position):
 			var sp := cam.unproject_position(base.global_position + Vector3(0, 1.0, 0))
 			if sp.distance_to(screen_pos) < 80.0:
 				best = base

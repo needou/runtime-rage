@@ -44,6 +44,8 @@ var skill_cd_masks: Array = []
 var skill_mask_labels: Array = []
 
 var current_player: Player = null
+var gold_label: Label = null
+var shop_panel: Control = null
 var _damage_texts: Array = []
 var _preview_pivots: Array = []
 var _model_cache: Dictionary = {}
@@ -169,6 +171,10 @@ func _build_hud() -> void:
 	energy_fill.size = Vector2(266, 8)
 	energy_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	en_bg.add_child(energy_fill)
+
+	gold_label = _label("金钱  200", Vector2(18, 190), 16, C_GOLD, 220, 26)
+	add_child(gold_label)
+	add_child(_label("B 打开装备商店", Vector2(18, 214), 13, C_MUTED, 220, 22))
 
 	# 底部技能栏（居中贴底）
 	var skill_bar := Panel.new()
@@ -575,6 +581,38 @@ func set_role(role: int) -> void:
 		skill_cost_labels[i].text = "%d 蓝" % int(skills[i].cost) if i < skills.size() else ""
 
 
+func set_gold(amount: int) -> void:
+	if gold_label:
+		gold_label.text = "金钱  %d" % amount
+
+
+func toggle_shop() -> void:
+	if shop_panel and is_instance_valid(shop_panel):
+		shop_panel.queue_free()
+		shop_panel = null
+		return
+	shop_panel = Panel.new()
+	shop_panel.position = Vector2(18, 244)
+	shop_panel.size = Vector2(280, 268)
+	shop_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	shop_panel.add_theme_stylebox_override("panel", _panel(C_PANEL, C_GOLD_DIM, 1, 8))
+	add_child(shop_panel)
+	shop_panel.add_child(_label("装备商店", Vector2(12, 8), 18, C_GOLD, 250, 28))
+	var ids := ["armor", "damage", "speed", "range", "heal"]
+	for i in range(ids.size()):
+		var item_id: String = ids[i]
+		var item: Dictionary = Global.game.SHOP[item_id]
+		var btn := Button.new()
+		btn.text = "%s  %d    %s" % [str(item.name), int(item.cost), str(item.desc)]
+		btn.position = Vector2(12, 42 + i * 42)
+		btn.size = Vector2(256, 36)
+		btn.pressed.connect(func() -> void:
+			if Global.game:
+				Global.game.buy_item(item_id)
+		)
+		shop_panel.add_child(btn)
+
+
 func set_combat_info(p: Player) -> void:
 	current_player = p
 	hp_text.text = "生命   %d / %d" % [int(p.hp), int(p.max_hp)]
@@ -646,6 +684,8 @@ func _draw() -> void:
 	for tank in Global.game.tank_list:
 		if not is_instance_valid(tank) or not tank.alive:
 			continue
+		if tank.team != Global.game.local_team and not Global.game.is_world_visible(tank.global_position):
+			continue
 		var sp := cam.unproject_position(tank.global_position + Vector3(0, 2.0, 0))
 		if sp.x < -50 or sp.x > vp_size.x + 50 or sp.y < -50 or sp.y > vp_size.y + 50:
 			continue
@@ -654,6 +694,8 @@ func _draw() -> void:
 	for team in [Global.Team.BLUE, Global.Team.RED]:
 		var b: Base = Global.game.get_base(team)
 		if b == null or not is_instance_valid(b):
+			continue
+		if team != Global.game.local_team and not Global.game.is_world_visible(b.global_position):
 			continue
 		var sp := cam.unproject_position(b.global_position + Vector3(0, 3.4, 0))
 		_draw_bars(sp, b.hp / b.max_hp, 0.0, team == Global.Team.BLUE, false, true, true)

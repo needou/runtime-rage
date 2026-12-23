@@ -15,12 +15,13 @@ var ground_mat: ShaderMaterial
 var brick_mat: StandardMaterial3D
 var steel_mat: StandardMaterial3D
 var ice_mat: StandardMaterial3D
-var brick_quadrant_mesh: BoxMesh
+var brick_quadrant_mesh: Mesh
+var steel_mesh: Mesh
 
-var broadleaf_trunk: ArrayMesh
-var broadleaf_foliage: ArrayMesh
-var conifer_trunk: ArrayMesh
-var conifer_foliage: ArrayMesh
+var broadleaf_trunk: Mesh
+var broadleaf_foliage: Mesh
+var conifer_trunk: Mesh
+var conifer_foliage: Mesh
 
 var _water_time: float = 0.0
 
@@ -138,7 +139,9 @@ func _build_materials() -> void:
 	pine_mat = _foliage_mat("pine_card.png")
 
 	brick_mat = _pbr("brick_albedo.jpg", "brick_normal.jpg", "brick_rough.jpg", 0.0, 0.55)
-	steel_mat = _pbr("steel_albedo.jpg", "steel_normal.jpg", "steel_rough.jpg", 0.92, 1.2, "steel_metal.jpg")
+	steel_mat = _pbr("steel_albedo.jpg", "steel_normal.jpg", "steel_rough.jpg", 1.0, 1.2, "steel_metal.jpg")
+	steel_mat.albedo_color = Color(0.62, 0.66, 0.70)
+	steel_mat.roughness = 0.85
 	ice_mat = _pbr("ice_albedo.jpg", "ice_normal.jpg", "ice_rough.jpg", 0.0, 1.0)
 	ice_mat.roughness = 0.12
 
@@ -147,8 +150,16 @@ func _build_materials() -> void:
 	bank_mat = _pbr("dirt_albedo.jpg", "dirt_normal.jpg", "dirt_rough.jpg", 0.0, 1.4)
 	bank_mat.albedo_color = Color(0.78, 0.70, 0.52)
 
-	brick_quadrant_mesh = BoxMesh.new()
-	brick_quadrant_mesh.size = Vector3(0.94, 0.78, 0.94)
+	brick_quadrant_mesh = _load_glb_mesh("res://models/env/brick_quadrant.glb")
+	steel_mesh = _load_glb_mesh("res://models/env/steel_block.glb")
+	if brick_quadrant_mesh == null:
+		var fallback := BoxMesh.new()
+		fallback.size = Vector3(0.94, 0.78, 0.94)
+		brick_quadrant_mesh = fallback
+	if steel_mesh == null:
+		var steel_fallback := BoxMesh.new()
+		steel_fallback.size = Vector3(1.9, 1.5, 1.9)
+		steel_mesh = steel_fallback
 
 	var gshader := Shader.new()
 	gshader.code = GROUND_SHADER
@@ -212,9 +223,61 @@ func _add_card(st: SurfaceTool, center: Vector3, size: Vector2, yaw_deg: float, 
 		st.add_vertex(pts[idx])
 
 
+func _load_glb_mesh(path: String) -> Mesh:
+	if not ResourceLoader.exists(path):
+		return null
+	var packed: PackedScene = load(path)
+	if packed == null:
+		return null
+	var root: Node = packed.instantiate()
+	var mesh := _find_baked_mesh(root, Transform3D.IDENTITY)
+	root.free()
+	return mesh
+
+
+func _find_baked_mesh(n: Node, parent_xf: Transform3D) -> Mesh:
+	var xf := parent_xf
+	if n is Node3D:
+		xf = parent_xf * (n as Node3D).transform
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		if mi.mesh:
+			return _bake_mesh_xf(mi.mesh, xf)
+	for c in n.get_children():
+		var found := _find_baked_mesh(c, xf)
+		if found:
+			return found
+	return null
+
+
+func _bake_mesh_xf(src: Mesh, xf: Transform3D) -> Mesh:
+	if xf.is_equal_approx(Transform3D.IDENTITY):
+		return src
+	var st := SurfaceTool.new()
+	var out := ArrayMesh.new()
+	for s in range(src.get_surface_count()):
+		st.clear()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.append_from(src, s, xf)
+		st.commit(out)
+	return out
+
+
 func _build_tree_meshes() -> void:
-	_build_broadleaf()
-	_build_conifer()
+	broadleaf_trunk = _load_glb_mesh("res://models/env/tree_broadleaf_trunk.glb")
+	broadleaf_foliage = _load_glb_mesh("res://models/env/tree_broadleaf_foliage.glb")
+	conifer_trunk = _load_glb_mesh("res://models/env/tree_conifer_trunk.glb")
+	conifer_foliage = _load_glb_mesh("res://models/env/tree_conifer_foliage.glb")
+	if broadleaf_trunk == null or broadleaf_foliage == null:
+		_build_broadleaf()
+	else:
+		broadleaf_trunk.surface_set_material(0, bark_mat)
+		broadleaf_foliage.surface_set_material(0, leaves_mat)
+	if conifer_trunk == null or conifer_foliage == null:
+		_build_conifer()
+	else:
+		conifer_trunk.surface_set_material(0, bark_mat)
+		conifer_foliage.surface_set_material(0, pine_mat)
 
 
 func _build_broadleaf() -> void:
@@ -273,7 +336,7 @@ func _build_conifer() -> void:
 	conifer_foliage.surface_set_material(0, pine_mat)
 
 
-func build_multimesh_instance(transforms: Array, mesh: ArrayMesh) -> MultiMeshInstance3D:
+func build_multimesh_instance(transforms: Array, mesh: Mesh) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh

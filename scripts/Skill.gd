@@ -65,11 +65,11 @@ static func _explode(caster: Tank, point: Vector3, radius: float, value: float) 
 		if not is_instance_valid(tank) or not tank.alive or tank.team == caster.team:
 			continue
 		if tank.global_position.distance_to(point) <= radius:
-			tank.take_damage(value * caster.damage_mult, caster.team)
+			_hit_tank(caster, tank, value * caster.damage_mult)
 	var base: Base = Global.game.get_base(Global.enemy_team(caster.team))
 	if base != null and is_instance_valid(base) and base.alive:
 		if base.global_position.distance_to(point) <= radius + 1.0:
-			base.take_damage(value, caster.team)
+			_hit_base(caster, base, value)
 
 
 static func _cast_heal(caster: Tank, skill: Dictionary) -> void:
@@ -168,7 +168,7 @@ static func _cast_channel(caster: Tank, skill: Dictionary) -> void:
 				if not is_instance_valid(tank) or not tank.alive or tank.team == caster.team:
 					continue
 				if tank.global_position.distance_to(caster.global_position) <= radius:
-					tank.take_damage(value, caster.team)
+					_hit_tank(caster, tank, value)
 	)
 
 
@@ -190,6 +190,23 @@ static func _cast_ultimate(caster: Tank, skill: Dictionary, point: Vector3) -> v
 			caster.apply_buff("overload", skill.get("duration", 8.0))
 			caster.energy = caster.max_energy
 			_spawn_ring(caster.global_position, caster.team, 2.5, Color(0.8, 0.5, 1.0))
+
+
+static func _hit_tank(caster: Tank, tank: Tank, damage: float) -> void:
+	if caster != null and caster.is_player and Global.game:
+		tank.last_hit_by_player = true
+		Global.game.reward_player_hit(tank, damage)
+	if tank.puppet and Global.game and Global.game.online_mode:
+		Net.send_event({"kind": "hit", "target": tank.net_id, "damage": damage, "from_team": caster.team})
+	else:
+		tank.take_damage(damage, caster.team)
+
+
+static func _hit_base(caster: Tank, base: Base, damage: float) -> void:
+	base.take_damage(damage, caster.team)
+	if caster != null and caster.is_player and Global.game:
+		Global.game.reward_player_base_hit(damage)
+		Global.game.notify_base_hp(base.team, base.hp)
 
 
 static func _spawn_ring(pos: Vector3, team: int, radius: float, color: Color) -> void:

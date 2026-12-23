@@ -7,6 +7,8 @@ _tex_dl/
 _shots/
 _perf.gd.uid
 _perf2.gd.uid
+dist/
+*.blend1
 
 # OS
 Thumbs.db

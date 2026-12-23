@@ -6,6 +6,11 @@ var team: int = Global.Team.BLUE
 var role: int = TankConfig.Role.GUARDIAN
 var config: Dictionary = {}
 var is_player: bool = false
+var net_id: String = ""
+var puppet: bool = false
+var net_target: Vector3 = Vector3.ZERO
+var is_creep: bool = false
+var last_hit_by_player: bool = false
 
 var max_hp: float = 100.0
 var hp: float = 100.0
@@ -145,6 +150,10 @@ func _play_fire_anim() -> void:
 func _physics_process(delta: float) -> void:
 	if not alive:
 		return
+	if puppet:
+		if net_target != Vector3.ZERO:
+			global_position = global_position.lerp(Vector3(net_target.x, global_position.y, net_target.z), 1.0 - exp(-12.0 * delta))
+		return
 	_update_timers(delta)
 	_regen(delta)
 
@@ -283,6 +292,8 @@ func _fire_at(target: Node, damage: float, p_speed: float, pierce: int, freeze: 
 	Global.bullet_root.add_child(b)
 	b.setup(start, dir, team, damage, p_speed, pierce, freeze, self)
 	_play_fire_anim()
+	if Global.game:
+		Global.game.notify_local_fire(self, start, dir, damage, p_speed, pierce, freeze)
 
 
 func fire_direction(dir: Vector3, damage: float, p_speed: float, pierce: int, freeze: bool) -> void:
@@ -291,6 +302,8 @@ func fire_direction(dir: Vector3, damage: float, p_speed: float, pierce: int, fr
 	Global.bullet_root.add_child(b)
 	b.setup(start, dir.normalized(), team, damage, p_speed, pierce, freeze, self)
 	_play_fire_anim()
+	if Global.game:
+		Global.game.notify_local_fire(self, start, dir.normalized(), damage, p_speed, pierce, freeze)
 
 
 func take_damage(amount: float, from_team: int) -> void:
@@ -325,6 +338,8 @@ func die() -> void:
 	alive = false
 	if Global.game:
 		Global.game.spawn_explosion(global_position + Vector3(0, 0.5, 0))
+		if last_hit_by_player:
+			Global.game.reward_player_kill(self)
 		Global.game.remove_tank(self)
 	Global.tank_killed.emit(self)
 	if is_player:

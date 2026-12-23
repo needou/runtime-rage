@@ -7,11 +7,11 @@ var target: Node3D = null
 # Dota1 风格近景斜视角：一屏只覆盖地图约 1/3 宽，靠滚屏与小地图导航
 var offset := Vector3(0, 22, 16)
 var follow_speed := 4.0
-var pan_speed := 42.0
-var edge_size := 30.0
-# 相机注视点允许到达的边界（留 2 格余量看到封边树林）
-var bound_x: float = Global.HALF_COLS * Global.TILE_SIZE + 4.0
-var bound_z: float = Global.HALF_ROWS * Global.TILE_SIZE + 4.0
+var pan_speed := 46.0
+var edge_size := 46.0
+# 注视点锁在地图内，视野边缘落到密林和雾上，看不到地图外的空地
+var bound_x: float = Global.HALF_COLS * Global.TILE_SIZE - 2.0
+var bound_z: float = Global.HALF_ROWS * Global.TILE_SIZE - 2.0
 var shake := 0.0
 var zoom := 1.0
 
@@ -24,7 +24,7 @@ var follow_player := true
 func _ready() -> void:
 	fov = 46.0
 	near = 0.1
-	far = 400.0
+	far = 160.0
 	global_position = offset
 	look_at(Vector3(0, 0, -1.5), Vector3.UP)
 
@@ -56,9 +56,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			zoom = clampf(zoom - 0.08, 0.5, 1.5)
+			zoom = clampf(zoom - 0.08, 0.55, 1.22)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			zoom = clampf(zoom + 0.08, 0.5, 1.5)
+			zoom = clampf(zoom + 0.08, 0.55, 1.22)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_SPACE:
 			focus_player()

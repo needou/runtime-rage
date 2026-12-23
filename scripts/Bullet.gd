@@ -12,6 +12,7 @@ var owner_tank: Node = null
 var alive: bool = true
 var life: float = 3.0
 var hit_ids: Dictionary = {}
+var deals_damage: bool = true
 
 
 func setup(pos: Vector3, direction: Vector3, p_team: int, dmg: float, spd: float, prc: int, frz: bool, owner: Node) -> void:
@@ -57,13 +58,17 @@ func _physics_process(delta: float) -> void:
 
 	var tile := Global.get_tile(t.x, t.y)
 	if tile == Global.Tile.BRICK and Global.brick_mask[t.x][t.y] != 0:
-		_damage_brick(t.x, t.y)
+		if deals_damage:
+			_damage_brick(t.x, t.y)
 		_destroy()
 		return
 	if tile == Global.Tile.STEEL:
 		if Global.game:
 			Global.game.spawn_spark(global_position)
 		_destroy()
+		return
+
+	if not deals_damage:
 		return
 
 	if Global.game:
@@ -75,9 +80,15 @@ func _physics_process(delta: float) -> void:
 			if hit_ids.has(tank.get_instance_id()):
 				continue
 			if (tank.global_position - global_position).length() < 0.95:
-				tank.take_damage(damage, team)
-				if freeze:
-					tank.apply_buff("frozen", 3.0)
+				if owner_tank != null and owner_tank.is_player:
+					tank.last_hit_by_player = true
+					Global.game.reward_player_hit(tank, damage)
+				if tank.puppet and Global.game.online_mode:
+					Net.send_event({"kind": "hit", "target": tank.net_id, "damage": damage, "from_team": team})
+				else:
+					tank.take_damage(damage, team)
+					if freeze:
+						tank.apply_buff("frozen", 3.0)
 				if pierce > 0:
 					pierce -= 1
 					hit_ids[tank.get_instance_id()] = true
@@ -89,6 +100,9 @@ func _physics_process(delta: float) -> void:
 		if base != null and is_instance_valid(base) and base.alive:
 			if (base.global_position - global_position).length() < 1.9:
 				base.take_damage(damage, team)
+				if owner_tank != null and owner_tank.is_player:
+					Global.game.reward_player_base_hit(damage)
+				Global.game.notify_base_hp(base.team, base.hp)
 				_destroy()
 				return
 
@@ -106,6 +120,7 @@ func _damage_brick(c: int, r: int) -> void:
 	Pathfinder.refresh_cell(c, r)
 	if Global.game:
 		Global.game.update_brick_visual(c, r)
+		Global.game.notify_brick(c, r)
 
 
 func _destroy() -> void:

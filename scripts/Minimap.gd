@@ -11,6 +11,8 @@ var _blink := 0.0
 var _terrain_img: Image
 var _terrain_tex: ImageTexture
 var _terrain_dirty := true
+var _display_img: Image
+var _display_tex: ImageTexture
 
 
 func _ready() -> void:
@@ -20,6 +22,8 @@ func _ready() -> void:
 	size = Vector2(PANEL_SIZE, PANEL_SIZE)
 	_terrain_img = Image.create(Global.MAP_COLS, Global.MAP_ROWS, false, Image.FORMAT_RGBA8)
 	_terrain_tex = ImageTexture.create_from_image(_terrain_img)
+	_display_img = Image.create(Global.MAP_COLS, Global.MAP_ROWS, false, Image.FORMAT_RGBA8)
+	_display_tex = ImageTexture.create_from_image(_display_img)
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 
@@ -53,6 +57,7 @@ func _process(delta: float) -> void:
 	_blink += delta
 	if _terrain_dirty:
 		_rebuild_terrain()
+	_rebuild_display()
 	queue_redraw()
 
 
@@ -65,12 +70,14 @@ func _draw() -> void:
 	draw_rect(Rect2(2, 2, w - 4, w - 4), Color(0.18, 0.24, 0.19, 0.9))
 	draw_rect(Rect2(PAD - 1, PAD - 1, s + 2, s + 2), Color(0.05, 0.08, 0.06, 1.0))
 	# 一次绘制静态地形贴图，替代原先每帧 4096 个矩形
-	draw_texture_rect(_terrain_tex, Rect2(PAD, PAD, s, s), false)
+	draw_texture_rect(_display_tex if _display_tex else _terrain_tex, Rect2(PAD, PAD, s, s), false)
 
 	# 基地
 	for team in [Global.Team.BLUE, Global.Team.RED]:
 		var b: Base = Global.game.get_base(team)
 		if b == null or not is_instance_valid(b):
+			continue
+		if team != Global.game.local_team and not Global.game.is_world_visible(b.global_position):
 			continue
 		var bt := Global.world_to_tile(b.global_position)
 		var col: Color = Global.TEAM_COLORS[team]
@@ -81,6 +88,8 @@ func _draw() -> void:
 	# 坦克
 	for tank in Global.game.tank_list:
 		if not is_instance_valid(tank) or not tank.alive:
+			continue
+		if tank.team != Global.game.local_team and not Global.game.is_world_visible(tank.global_position):
 			continue
 		var t := Global.world_to_tile(tank.global_position)
 		var col: Color = Global.TEAM_COLORS[tank.team]
@@ -94,6 +103,8 @@ func _draw() -> void:
 		for b in Global.bullet_root.get_children():
 			if not is_instance_valid(b):
 				continue
+			if b.team != Global.game.local_team and not Global.game.is_world_visible(b.global_position):
+				continue
 			var t := Global.world_to_tile(b.global_position)
 			var col := Color(1.0, 0.9, 0.4) if b.team == Global.Team.BLUE else Color(1.0, 0.4, 0.3)
 			draw_rect(Rect2(PAD + t.x * cell + 2, PAD + t.y * cell + 2, 3, 3), col)
@@ -105,20 +116,35 @@ func _draw() -> void:
 			draw_rect(Rect2(cx, cy, 2, 10), corner)
 
 
+func _rebuild_display() -> void:
+	if _display_img == null or _terrain_img == null:
+		return
+	var use_fog: bool = Global.game != null and Global.game.state == 1 and Global.game.vision != null
+	var fog_col := Color(0.03, 0.045, 0.05)
+	for r in range(Global.MAP_ROWS):
+		for c in range(Global.MAP_COLS):
+			var col := _terrain_img.get_pixel(c, r)
+			if use_fog:
+				var vis: float = Global.game.vision.tile_visibility(c, r)
+				col = col.lerp(fog_col, (1.0 - vis) * 0.78)
+			_display_img.set_pixel(c, r, col)
+	_display_tex.update(_display_img)
+
+
 func _tile_color(c: int, r: int, t: int) -> Color:
 	match t:
 		Global.Tile.BRICK:
 			if Global.brick_mask[c][r] == 0:
 				return Color(0.16, 0.14, 0.12)
-			return Color(0.5, 0.3, 0.2)
+			return Color(0.62, 0.38, 0.24)
 		Global.Tile.STEEL:
-			return Color(0.5, 0.53, 0.58)
+			return Color(0.58, 0.62, 0.66)
 		Global.Tile.WATER:
-			return Color(0.12, 0.32, 0.6)
+			return Color(0.16, 0.40, 0.68)
 		Global.Tile.TREE:
-			return Color(0.1, 0.32, 0.16)
+			return Color(0.16, 0.42, 0.22)
 		Global.Tile.ICE:
-			return Color(0.6, 0.8, 0.86)
+			return Color(0.62, 0.82, 0.88)
 		Global.Tile.BASE:
-			return Color(0.4, 0.4, 0.4)
-	return Color(0.09, 0.12, 0.1)
+			return Color(0.48, 0.48, 0.5)
+	return Color(0.20, 0.32, 0.18)

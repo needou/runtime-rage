@@ -14,11 +14,15 @@ config/name="Steel Rift"
 config/description="Steel Rift - A 2.5D MOBA reimagining of the classic 90 tank battle, with hero tanks, QWER skills, Dota-style minimap and base sieges."
 run/main_scene="res://scn/Main.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
+boot_splash/bg_color=Color(0.04, 0.045, 0.05, 1)
+boot_splash/stretch_mode=4
+boot_splash/image="res://textures/splash_boot.png"
 config/icon="res://icon.svg"
 
 [autoload]
 
 Global="*res://scripts/Global.gd"
+Net="*res://scripts/Net.gd"
 
 [display]
 

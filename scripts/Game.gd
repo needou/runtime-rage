@@ -28,22 +28,155 @@ var brick_mat: StandardMaterial3D
 var steel_mat: StandardMaterial3D
 var ice_mat: StandardMaterial3D
 var nature: NatureAssets
+var vision: Node3D
+const _VisionFog := preload("res://scripts/VisionFog.gd")
 var _tree_groups: Dictionary = {}  # 树型 -> [Transform3D]，用于 MultiMesh 批处理
 
 var move_marker: Node3D = null
 var attack_marker: Node3D = null
 
 
+var boot_overlay: BootOverlay
+var boot_ready: bool = false
+var lobby: Control
+const _LobbyUI := preload("res://scripts/LobbyUI.gd")
+var online_mode: bool = false
+var local_team: int = Global.Team.BLUE
+var is_host: bool = false
+var _sync_timer: float = 0.0
+var _units_by_id: Dictionary = {}
+var gold: int = 200
+var creep_timer: float = 8.0
+var creep_seq: int = 0
+const _Creep := preload("res://scripts/Creep.gd")
+const SHOP := {
+	"armor": {"name": "装甲板", "cost": 150, "desc": "生命上限 +80"},
+	"damage": {"name": "穿甲弹", "cost": 180, "desc": "攻击 +8"},
+	"speed": {"name": "引擎", "cost": 160, "desc": "移速提升"},
+	"range": {"name": "瞄准镜", "cost": 170, "desc": "射程 +1.5"},
+	"heal": {"name": "维修包", "cost": 80, "desc": "立即回复 150 生命"},
+}
+
+
 func _ready() -> void:
 	randomize()
 	Global.game = self
+	boot_overlay = BootOverlay.new()
+	boot_overlay.name = "BootOverlay"
+	add_child(boot_overlay)
+	await get_tree().process_frame
+	await _boot_async()
+
+
+func _boot_async() -> void:
+	_set_boot(0.02, "LOADING")
+	await _preload_boot_resources()
+	_set_boot(0.42, "LOADING")
 	_build_materials()
+	await get_tree().process_frame
+	_set_boot(0.50, "LOADING")
 	_build_world()
 	_build_environment()
 	_build_ground()
 	_connect_signals()
-	_build_battlefield()
-	hud.show_character_select()
+	if hud:
+		hud.visible = false
+	await get_tree().process_frame
+	_set_boot(0.56, "LOADING")
+	Global.init_map()
+	_tree_groups.clear()
+	_build_level_map()
+	await get_tree().process_frame
+	await _build_terrain_visuals_async()
+	_set_boot(0.86, "LOADING")
+	_build_boundary_forest()
+	await get_tree().process_frame
+	_finalize_trees()
+	_spawn_bases()
+	_set_boot(0.94, "LOADING")
+	await get_tree().process_frame
+	if hud:
+		hud.visible = true
+	lobby = _LobbyUI.new()
+	lobby.name = "LobbyUI"
+	ui_layer.add_child(lobby)
+	Net.snapshot_received.connect(_on_snapshot)
+	Net.event_received.connect(_on_net_event)
+	Net.game_resumed.connect(resume_online_battle)
+	Net.host_changed.connect(_on_host_changed)
+	Net.connection_changed.connect(_on_connection_changed)
+	_set_boot(1.0, "LOADING")
+	await get_tree().process_frame
+	if boot_overlay and is_instance_valid(boot_overlay):
+		await boot_overlay.finish()
+		boot_overlay = null
+	boot_ready = true
+
+
+func _set_boot(ratio: float, stage: String) -> void:
+	if boot_overlay and is_instance_valid(boot_overlay):
+		boot_overlay.set_progress(ratio, stage)
+
+
+func _boot_resource_paths() -> Array[String]:
+	var paths: Array[String] = [
+		"res://textures/splash_boot.png",
+		"res://models/env/brick_quadrant.glb",
+		"res://models/env/steel_block.glb",
+		"res://models/env/tree_broadleaf_trunk.glb",
+		"res://models/env/tree_broadleaf_foliage.glb",
+		"res://models/env/tree_conifer_trunk.glb",
+		"res://models/env/tree_conifer_foliage.glb",
+		"res://models/tank_heavy.glb",
+		"res://models/tank_light.glb",
+		"res://models/tank_twin.glb",
+		"res://models/tank_wheeled.glb",
+	]
+	var tex_names := [
+		"grass_albedo.jpg", "grass_normal.jpg", "grass_rough.jpg",
+		"dirt_albedo.jpg", "dirt_normal.jpg", "dirt_rough.jpg",
+		"brick_albedo.jpg", "brick_normal.jpg", "brick_rough.jpg",
+		"steel_albedo.jpg", "steel_normal.jpg", "steel_rough.jpg", "steel_metal.jpg",
+		"ice_albedo.jpg", "ice_normal.jpg", "ice_rough.jpg",
+		"bark_albedo.jpg", "bark_normal.jpg", "bark_rough.jpg",
+		"leaves_card.png", "pine_card.png",
+		"water.png", "water_normal.png", "riverbed.png",
+	]
+	for n in tex_names:
+		paths.append("res://textures/" + n)
+	return paths
+
+
+func _preload_boot_resources() -> void:
+	var paths := _boot_resource_paths()
+	var pending: Array[String] = []
+	for p in paths:
+		if ResourceLoader.exists(p):
+			ResourceLoader.load_threaded_request(p)
+			pending.append(p)
+	if pending.is_empty():
+		return
+	while true:
+		var done := 0
+		var acc := 0.0
+		for p in pending:
+			var prog: Array = []
+			var st := ResourceLoader.load_threaded_get_status(p, prog)
+			if st == ResourceLoader.THREAD_LOAD_LOADED:
+				done += 1
+				acc += 1.0
+			elif st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+				done += 1
+				acc += 1.0
+			elif prog.size() > 0:
+				acc += float(prog[0])
+		_set_boot(0.02 + 0.38 * (acc / float(pending.size())), "LOADING")
+		if done >= pending.size():
+			break
+		await get_tree().process_frame
+	for p in pending:
+		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_LOADED:
+			ResourceLoader.load_threaded_get(p)
 
 
 func _build_materials() -> void:
@@ -61,6 +194,7 @@ func _build_world() -> void:
 	bullet_root = Node3D.new(); bullet_root.name = "Bullets"; world.add_child(bullet_root)
 	fx_root = Node3D.new(); fx_root.name = "FX"; world.add_child(fx_root)
 	boundary_root = Node3D.new(); boundary_root.name = "BoundaryForest"; world.add_child(boundary_root)
+	vision = _VisionFog.new(); vision.name = "VisionFog"; world.add_child(vision)
 
 	Global.terrain_root = terrain_root
 	Global.tank_root = tank_root
@@ -99,8 +233,13 @@ func _build_environment() -> void:
 	res.ssao_radius = 1.15
 	res.ssao_intensity = 1.7
 	res.fog_enabled = true
-	res.fog_light_color = Color(0.66, 0.74, 0.78)
-	res.fog_density = 0.0022
+	res.fog_mode = Environment.FOG_MODE_DEPTH
+	res.fog_light_color = Color(0.58, 0.66, 0.70)
+	res.fog_depth_begin = 26.0
+	res.fog_depth_end = 58.0
+	res.fog_depth_curve = 0.85
+	res.fog_aerial_perspective = 0.62
+	res.fog_sky_affect = 0.8
 	env.environment = res
 	add_child(env)
 
@@ -120,9 +259,23 @@ func _build_environment() -> void:
 
 
 func _build_ground() -> void:
+	# 地面铺出地图外，给封边树林落脚；更远处用雾色地面接上，避免露出虚空
+	var skirt := MeshInstance3D.new()
+	var skirt_plane := PlaneMesh.new()
+	skirt_plane.size = Vector2(320.0, 320.0)
+	skirt.mesh = skirt_plane
+	var skirt_mat := StandardMaterial3D.new()
+	skirt_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	skirt_mat.albedo_color = Color(0.50, 0.58, 0.60)
+	skirt.material_override = skirt_mat
+	skirt.position.y = -0.08
+	skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(skirt)
+
 	var ground := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(Global.MAP_COLS * Global.TILE_SIZE, Global.MAP_ROWS * Global.TILE_SIZE)
+	var span := float(Global.MAP_COLS + 22) * Global.TILE_SIZE
+	plane.size = Vector2(span, span)
 	ground.mesh = plane
 	ground.material_override = nature.ground_mat
 	ground.position.y = -0.02
@@ -220,22 +373,34 @@ func _clear_spawn_areas() -> void:
 
 func _build_terrain_visuals() -> void:
 	for c in range(Global.MAP_COLS):
-		for r in range(Global.MAP_ROWS):
-			var t := Global.get_tile(c, r)
-			if t == Global.Tile.EMPTY or t == Global.Tile.BASE:
+		_build_terrain_column(c)
+
+
+func _build_terrain_visuals_async() -> void:
+	for c in range(Global.MAP_COLS):
+		_build_terrain_column(c)
+		if c % 4 == 3:
+			_set_boot(0.56 + 0.28 * float(c + 1) / float(Global.MAP_COLS), "LOADING")
+			await get_tree().process_frame
+
+
+func _build_terrain_column(c: int) -> void:
+	for r in range(Global.MAP_ROWS):
+		var t := Global.get_tile(c, r)
+		if t == Global.Tile.EMPTY or t == Global.Tile.BASE:
+			continue
+		var node: Node3D
+		match t:
+			Global.Tile.BRICK: node = _make_brick(c, r)
+			Global.Tile.STEEL: node = _make_steel(c, r)
+			Global.Tile.WATER: node = _make_water(c, r)
+			Global.Tile.ICE: node = _make_ice(c, r)
+			Global.Tile.TREE:
+				_collect_tree(Global.tile_to_world(c, r), false)
 				continue
-			var node: Node3D
-			match t:
-				Global.Tile.BRICK: node = _make_brick(c, r)
-				Global.Tile.STEEL: node = _make_steel(c, r)
-				Global.Tile.WATER: node = _make_water(c, r)
-				Global.Tile.ICE: node = _make_ice(c, r)
-				Global.Tile.TREE:
-					_collect_tree(Global.tile_to_world(c, r), false)
-					continue
-				_: continue
-			terrain_nodes["%d,%d" % [c, r]] = node
-			terrain_root.add_child(node)
+			_: continue
+		terrain_nodes["%d,%d" % [c, r]] = node
+		terrain_root.add_child(node)
 
 
 func _make_brick(c: int, r: int) -> Node3D:
@@ -254,9 +419,7 @@ func _make_steel(c: int, r: int) -> Node3D:
 	var root := Node3D.new()
 	root.position = Global.tile_to_world(c, r)
 	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(1.9, 1.5, 1.9)
-	mi.mesh = bm
+	mi.mesh = nature.steel_mesh
 	mi.position.y = 0.75
 	mi.material_override = steel_mat
 	root.add_child(mi)
@@ -329,7 +492,7 @@ func _collect_tree(pos: Vector3, boundary: bool) -> void:
 	if not _tree_groups.has(kind):
 		_tree_groups[kind] = []
 	var list: Array = _tree_groups[kind]
-	var s: float = randf_range(0.82, 1.30) if boundary else randf_range(0.90, 1.10)
+	var s: float = randf_range(1.05, 1.48) if boundary else randf_range(0.90, 1.10)
 	var yaw: float = randf_range(0.0, TAU)
 	var tilt_x: float = deg_to_rad(randf_range(-3.0, 3.0))
 	var tilt_z: float = deg_to_rad(randf_range(-3.0, 3.0))
@@ -343,8 +506,8 @@ func _finalize_trees() -> void:
 		var list: Array = _tree_groups[kind]
 		if list.is_empty():
 			continue
-		var trunk_mesh: ArrayMesh = nature.broadleaf_trunk if kind == 0 else nature.conifer_trunk
-		var foliage_mesh: ArrayMesh = nature.broadleaf_foliage if kind == 0 else nature.conifer_foliage
+		var trunk_mesh: Mesh = nature.broadleaf_trunk if kind == 0 else nature.conifer_trunk
+		var foliage_mesh: Mesh = nature.broadleaf_foliage if kind == 0 else nature.conifer_foliage
 		var trunk_mi := nature.build_multimesh_instance(list, trunk_mesh)
 		var foliage_mi := nature.build_multimesh_instance(list, foliage_mesh)
 		# 树林数量大且成片，关闭阴影投射可省去阴影 pass 中数十万图元，视觉几乎无差
@@ -355,18 +518,32 @@ func _finalize_trees() -> void:
 
 
 func _build_boundary_forest() -> void:
-	var outer := Global.MAP_COLS + 4
-	for c in range(-3, outer):
-		for r in range(-3, outer):
+	# 地图外圈铺满树，内侧更密，外侧交给环境雾收掉
+	const RING := 10
+	for c in range(-RING, Global.MAP_COLS + RING):
+		for r in range(-RING, Global.MAP_ROWS + RING):
 			var inside := c >= 0 and c < Global.MAP_COLS and r >= 0 and r < Global.MAP_ROWS
 			if inside:
 				continue
-			var edge_dist := mini(mini(c + 3, outer - 1 - c), mini(r + 3, outer - 1 - r))
-			if edge_dist > 1 and randf() > 0.62:
-				continue
-			if randf() < 0.12:
-				continue
-			_collect_tree(Global.tile_to_world(c, r), true)
+			var out_c := 0
+			if c < 0:
+				out_c = -c
+			elif c >= Global.MAP_COLS:
+				out_c = c - Global.MAP_COLS + 1
+			var out_r := 0
+			if r < 0:
+				out_r = -r
+			elif r >= Global.MAP_ROWS:
+				out_r = r - Global.MAP_ROWS + 1
+			var dist_out := maxi(out_c, out_r)
+			var base := Global.tile_to_world(c, r)
+			var n := 2
+			if dist_out <= 6:
+				n = 3
+			if dist_out <= 3:
+				n = 4
+			for i in range(n):
+				_collect_tree(base + Vector3(randf_range(-0.9, 0.9), 0.0, randf_range(-0.9, 0.9)), true)
 
 
 func _spawn_bases() -> void:
@@ -381,33 +558,129 @@ func _spawn_bases() -> void:
 
 # ---------------------------------------------------------------- 游戏流程
 func start_battle(role: int) -> void:
+	if not boot_ready:
+		return
+	online_mode = false
+	local_team = Global.Team.BLUE
+	is_host = true
 	player_role = role
 	state = 1
 	score = 0
 	elapsed = 0.0
 	spawn_count = 0
 	spawn_timer = 2.0
+	gold = 200
+	creep_timer = 6.0
+	creep_seq = 0
 	hud.hide_character_select()
+	if lobby:
+		lobby.visible = false
 	minimap.visible = true
-	_spawn_player(Global.BLUE_BASE_TILE + Vector2i(2, -2))
+	if vision:
+		vision.set_active(true)
+	_spawn_player(Global.BLUE_BASE_TILE + Vector2i(2, -2), Global.Team.BLUE, player_role, Net.user_id)
+	if hud:
+		hud.set_gold(gold)
 	hud.show_message("战斗开始！", 2.0)
 
 
-func _spawn_player(tile: Vector2i) -> void:
+func start_online_battle(payload: Dictionary) -> void:
+	if not boot_ready:
+		return
+	online_mode = true
+	local_team = int(payload.get("team", 0))
+	is_host = str(payload.get("host_id", "")) == str(payload.get("you", Net.user_id))
+	state = 1
+	score = 0
+	elapsed = 0.0
+	spawn_count = 0
+	spawn_timer = 9999.0
+	gold = 200
+	creep_timer = 6.0
+	creep_seq = 0
+	hud.hide_character_select()
+	if lobby:
+		lobby.visible = false
+	minimap.visible = true
+	if vision:
+		vision.set_active(true)
+	_units_by_id.clear()
+	var units: Array = payload.get("units", [])
+	var you := str(payload.get("you", Net.user_id))
+	for u in units:
+		if typeof(u) != TYPE_DICTIONARY:
+			continue
+		_spawn_online_unit(u, you)
+	if player:
+		camera_rig.set_target(player)
+		hud.set_role(player_role)
+	if hud:
+		hud.set_gold(gold)
+	hud.show_message("联网战斗开始！", 2.0)
+	if vision:
+		vision.tick(0.0, self)
+		_apply_fog_visibility()
+
+
+func _spawn_online_unit(u: Dictionary, you: String) -> void:
+	var uid := str(u.get("id", ""))
+	var team := int(u.get("team", 0))
+	var slot := int(u.get("slot", 0))
+	var role := int(u.get("role", 0))
+	var ai := bool(u.get("ai", false))
+	var tile := _slot_tile(team, slot)
+	if uid == you:
+		player_role = role
+		_spawn_player(tile, team, role, uid)
+		return
+	if ai and is_host:
+		var e := Enemy.new()
+		tank_root.add_child(e)
+		e.setup_ai(team, role)
+		e.net_id = uid
+		e.global_position = Global.tile_to_world(tile.x, tile.y)
+		tank_list.append(e)
+		_units_by_id[uid] = e
+		return
+	var puppet := Tank.new()
+	tank_root.add_child(puppet)
+	puppet.setup(team, role, false)
+	puppet.net_id = uid
+	puppet.puppet = true
+	puppet.global_position = Global.tile_to_world(tile.x, tile.y)
+	tank_list.append(puppet)
+	_units_by_id[uid] = puppet
+
+
+func _slot_tile(team: int, slot: int) -> Vector2i:
+	var blue := [Vector2i(5, 58), Vector2i(3, 58), Vector2i(7, 58), Vector2i(5, 56), Vector2i(1, 58)]
+	var red := [Vector2i(58, 5), Vector2i(60, 5), Vector2i(56, 5), Vector2i(58, 7), Vector2i(62, 5)]
+	var arr: Array = blue if team == Global.Team.BLUE else red
+	return arr[clampi(slot, 0, arr.size() - 1)]
+
+
+func _spawn_player(tile: Vector2i, team: int = Global.Team.BLUE, role: int = -1, uid: String = "") -> void:
+	if role < 0:
+		role = player_role
 	player = Player.new()
 	tank_root.add_child(player)
-	player.setup(Global.Team.BLUE, player_role, true)
+	player.setup(team, role, true)
+	player.net_id = uid if uid != "" else "local-player"
 	player.global_position = Global.tile_to_world(tile.x, tile.y)
 	tank_list.append(player)
+	_units_by_id[player.net_id] = player
 	camera_rig.set_target(player)
-	hud.set_role(player_role)
+	hud.set_role(role)
+	if vision:
+		vision.tick(0.0, self)
+		_apply_fog_visibility()
 
 
 func respawn_player(pos: Vector3) -> void:
 	if state != 1:
 		return
 	var tile := Global.world_to_tile(pos)
-	_spawn_player(tile)
+	_spawn_player(tile, local_team, player_role, Net.user_id if online_mode else "local-player")
 
 
 func _alive_enemy_count() -> int:
@@ -439,6 +712,8 @@ func _spawn_enemy() -> void:
 
 func remove_tank(t: Node) -> void:
 	tank_list.erase(t)
+	if online_mode and t != null and owns_tank(t):
+		Net.send_sync([{"id": t.net_id, "alive": false, "hp": 0.0, "x": t.global_position.x, "z": t.global_position.z}])
 
 
 func get_base(team: int) -> Base:
@@ -540,7 +815,41 @@ func spawn_ring(pos: Vector3, radius: float, color: Color) -> void:
 	tw.tween_callback(fx.queue_free)
 
 
+func is_world_visible(pos: Vector3) -> bool:
+	if vision == null or state != 1:
+		return true
+	return vision.is_visible_world(pos)
+
+
+func _apply_fog_visibility() -> void:
+	if vision == null or state != 1:
+		return
+	for tank in tank_list:
+		if not is_instance_valid(tank):
+			continue
+		if tank.team == local_team:
+			tank.visible = true
+		else:
+			tank.visible = vision.is_visible_world(tank.global_position)
+	var enemy_base: Base = get_base(Global.enemy_team(local_team))
+	if enemy_base != null and is_instance_valid(enemy_base):
+		enemy_base.visible = vision.is_visible_world(enemy_base.global_position)
+	var ally_base: Base = get_base(local_team)
+	if ally_base != null and is_instance_valid(ally_base):
+		ally_base.visible = true
+	if bullet_root:
+		for b in bullet_root.get_children():
+			if not is_instance_valid(b):
+				continue
+			if b.team == local_team:
+				b.visible = true
+			else:
+				b.visible = vision.is_visible_world(b.global_position)
+
+
 func spawn_damage_text(pos: Vector3, value: int, team: int) -> void:
+	if team != local_team and not is_world_visible(pos):
+		return
 	if hud:
 		hud.add_damage_text(pos, value, team, camera_rig)
 
@@ -614,7 +923,8 @@ func _on_player_killed() -> void:
 	if player:
 		var p := player
 		player = null
-		p.schedule_respawn(Global.tile_to_world(Global.BLUE_BASE_TILE.x + 2, Global.BLUE_BASE_TILE.y - 2))
+		var base_tile: Vector2i = Global.BLUE_BASE_TILE if local_team == Global.Team.BLUE else Global.RED_BASE_TILE
+		p.schedule_respawn(Global.tile_to_world(base_tile.x + (2 if local_team == Global.Team.BLUE else -2), base_tile.y + (-2 if local_team == Global.Team.BLUE else 2)))
 	hud.show_message("坦克被摧毁，5秒后复活", 2.5)
 
 
@@ -627,9 +937,11 @@ func _on_base_destroyed(team: int) -> void:
 
 func _on_game_over(winner: int) -> void:
 	state = 2
-	var text := "胜利！敌方基地已摧毁" if winner == Global.Team.BLUE else "失败！我方基地被摧毁"
+	var text := "胜利！敌方基地已摧毁" if winner == local_team else "失败！我方基地被摧毁"
 	hud.show_message(text, 6.0)
-	hud.show_result(winner == Global.Team.BLUE)
+	hud.show_result(winner == local_team)
+	if online_mode:
+		Net.send({"type": "match_over"})
 
 
 func _process(delta: float) -> void:
@@ -638,9 +950,284 @@ func _process(delta: float) -> void:
 	if state != 1:
 		return
 	elapsed += delta
-	spawn_timer -= delta
-	if spawn_timer <= 0.0:
-		spawn_timer = maxf(2.0, 5.0 - elapsed * 0.015)
-		_spawn_enemy()
+	if vision:
+		vision.tick(delta, self)
+		_apply_fog_visibility()
+	if online_mode:
+		_sync_timer -= delta
+		if _sync_timer <= 0.0:
+			_sync_timer = 0.07
+			_send_owned_sync()
+	creep_timer -= delta
+	if creep_timer <= 0.0:
+		creep_timer = 16.0
+		_spawn_creep_wave()
 	if player and is_instance_valid(player):
 		hud.set_combat_info(player)
+		hud.set_gold(gold)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if state != 1:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_B:
+		if hud:
+			hud.toggle_shop()
+
+
+func reward_player_hit(target: Node, damage: float) -> void:
+	var rate := 1.15
+	if target != null and target.get("is_creep"):
+		rate = 0.45
+	_add_gold(int(round(damage * rate)))
+
+
+func reward_player_base_hit(damage: float) -> void:
+	_add_gold(int(round(damage * 0.25)))
+
+
+func reward_player_kill(target: Node) -> void:
+	if target != null and target.get("is_creep"):
+		_add_gold(28)
+	else:
+		_add_gold(140)
+
+
+func _add_gold(amount: int) -> void:
+	if amount <= 0:
+		return
+	gold += amount
+	if hud:
+		hud.set_gold(gold)
+
+
+func buy_item(item_id: String) -> void:
+	if player == null or not is_instance_valid(player) or not player.alive:
+		if hud:
+			hud.show_message("坦克存活时才能购买", 1.2)
+		return
+	if not SHOP.has(item_id):
+		return
+	var item: Dictionary = SHOP[item_id]
+	var cost := int(item.cost)
+	if gold < cost:
+		if hud:
+			hud.show_message("金钱不足", 1.2)
+		return
+	gold -= cost
+	match item_id:
+		"armor":
+			player.max_hp += 80.0
+			player.hp += 80.0
+		"damage":
+			player.base_damage += 8.0
+		"speed":
+			player.base_speed += 0.8
+		"range":
+			player.base_range += 1.5
+		"heal":
+			player.heal(150.0)
+	if hud:
+		hud.set_gold(gold)
+		hud.show_message("已购买 " + str(item.name), 1.2)
+
+
+func _spawn_creep_wave() -> void:
+	if online_mode and not is_host:
+		return
+	for team in [Global.Team.BLUE, Global.Team.RED]:
+		if _alive_creep_count(team) >= 12:
+			continue
+		for i in range(3):
+			_spawn_creep(team, false)
+
+
+func _alive_creep_count(team: int) -> int:
+	var n := 0
+	for t in tank_list:
+		if is_instance_valid(t) and t.alive and t.get("is_creep") and t.team == team:
+			n += 1
+	return n
+
+
+func _spawn_creep(team: int, from_net: bool, forced_id: String = "") -> void:
+	creep_seq += 1
+	var creep = _Creep.new()
+	tank_root.add_child(creep)
+	creep.setup_creep(team)
+	var uid := forced_id if forced_id != "" else "creep-%d-%d" % [team, creep_seq]
+	creep.net_id = uid
+	var base_tile: Vector2i = Global.BLUE_BASE_TILE if team == Global.Team.BLUE else Global.RED_BASE_TILE
+	var offset := Vector2i(2, -2) if team == Global.Team.BLUE else Vector2i(-2, 2)
+	creep.global_position = Global.tile_to_world(base_tile.x + offset.x, base_tile.y + offset.y) + Vector3(randf_range(-1.2, 1.2), 0.0, randf_range(-1.2, 1.2))
+	if from_net or (online_mode and not is_host):
+		creep.puppet = true
+	tank_list.append(creep)
+	_units_by_id[uid] = creep
+	if online_mode and is_host and not from_net:
+		Net.send_event({"kind": "creep", "id": uid, "team": team, "x": creep.global_position.x, "z": creep.global_position.z})
+
+
+func _spawn_creep_from_net(payload: Dictionary) -> void:
+	var uid := str(payload.get("id", ""))
+	if uid == "" or _units_by_id.has(uid):
+		return
+	_spawn_creep(int(payload.get("team", 0)), true, uid)
+	var node = _units_by_id.get(uid, null)
+	if node:
+		node.global_position = Vector3(float(payload.get("x", 0.0)), 0.0, float(payload.get("z", 0.0)))
+		node.net_target = node.global_position
+
+
+func resume_online_battle(payload: Dictionary) -> void:
+	if lobby:
+		lobby.visible = false
+	if state != 1:
+		start_online_battle(payload)
+	else:
+		is_host = str(payload.get("host_id", "")) == Net.user_id
+		local_team = int(payload.get("team", local_team))
+	_on_snapshot(payload.get("tanks", []))
+	if hud:
+		hud.show_message("已重新连接战场", 2.0)
+
+
+func _on_host_changed(host_id: String) -> void:
+	if not online_mode or state != 1:
+		return
+	var became := host_id == Net.user_id
+	is_host = became
+	for t in tank_list:
+		if not is_instance_valid(t) or t == player:
+			continue
+		if t is Enemy or t.get("is_creep"):
+			t.puppet = not became
+	if became and hud:
+		hud.show_message("你已成为主机，接管 AI 与兵线", 2.0)
+
+
+func _on_connection_changed(ok: bool) -> void:
+	if hud == null:
+		return
+	if ok:
+		hud.show_message("已重新连接服务器", 1.5)
+	elif online_mode or Net.token != "":
+		hud.show_message("连接断开，正在重连...", 2.0)
+
+
+func owns_tank(t: Node) -> bool:
+	if t == null or not is_instance_valid(t):
+		return false
+	if not online_mode:
+		return true
+	if t == player:
+		return true
+	return is_host and (t is Enemy or t.get("is_creep"))
+
+
+func notify_local_fire(tank: Node, pos: Vector3, dir: Vector3, damage: float, speed: float, pierce: int, freeze: bool) -> void:
+	if not online_mode or not owns_tank(tank):
+		return
+	Net.send_event({
+		"kind": "fire",
+		"id": tank.net_id,
+		"x": pos.x, "y": pos.y, "z": pos.z,
+		"dx": dir.x, "dy": dir.y, "dz": dir.z,
+		"team": tank.team,
+		"damage": damage,
+		"speed": speed,
+		"pierce": pierce,
+		"freeze": freeze,
+	})
+
+
+func notify_brick(c: int, r: int) -> void:
+	if not online_mode:
+		return
+	Net.send_event({"kind": "brick", "c": c, "r": r, "mask": Global.brick_mask[c][r]})
+
+
+func notify_base_hp(team: int, hp: float) -> void:
+	if not online_mode:
+		return
+	Net.send_event({"kind": "base", "team": team, "hp": hp})
+
+
+func _send_owned_sync() -> void:
+	var tanks: Array = []
+	for t in tank_list:
+		if not is_instance_valid(t) or not owns_tank(t):
+			continue
+		tanks.append({
+			"id": t.net_id,
+			"x": t.global_position.x,
+			"z": t.global_position.z,
+			"yaw": t.rotation.y,
+			"hp": t.hp,
+			"alive": t.alive,
+			"team": t.team,
+			"role": t.role,
+		})
+	if player == null:
+		tanks.append({"id": Net.user_id, "alive": false, "hp": 0.0})
+	Net.send_sync(tanks)
+
+
+func _on_snapshot(tanks: Array) -> void:
+	if not online_mode or state != 1:
+		return
+	for item in tanks:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var uid := str(item.get("id", ""))
+		if uid == "" or (player and uid == player.net_id):
+			continue
+		if owns_tank(_units_by_id.get(uid, null)):
+			continue
+		var node = _units_by_id.get(uid, null)
+		if (node == null or not is_instance_valid(node)) and uid.begins_with("creep-"):
+			_spawn_creep(int(item.get("team", 0)), true, uid)
+			node = _units_by_id.get(uid, null)
+		if node == null or not is_instance_valid(node):
+			continue
+		if not bool(item.get("alive", true)):
+			if node.alive:
+				node.die()
+			continue
+		node.puppet = true
+		node.hp = float(item.get("hp", node.hp))
+		node.net_target = Vector3(float(item.get("x", node.global_position.x)), 0.0, float(item.get("z", node.global_position.z)))
+
+
+func _on_net_event(payload: Dictionary) -> void:
+	if not online_mode or state != 1:
+		return
+	var kind := str(payload.get("kind", ""))
+	if kind == "fire":
+		var b := Bullet.new()
+		bullet_root.add_child(b)
+		var pos := Vector3(float(payload.get("x", 0.0)), float(payload.get("y", 0.62)), float(payload.get("z", 0.0)))
+		var dir := Vector3(float(payload.get("dx", 0.0)), float(payload.get("dy", 0.0)), float(payload.get("dz", 1.0)))
+		b.setup(pos, dir, int(payload.get("team", 0)), float(payload.get("damage", 10.0)), float(payload.get("speed", 18.0)), int(payload.get("pierce", 0)), bool(payload.get("freeze", false)), null)
+		b.deals_damage = false
+	elif kind == "brick":
+		var c := int(payload.get("c", 0))
+		var r := int(payload.get("r", 0))
+		if Global.in_bounds(c, r):
+			Global.brick_mask[c][r] = int(payload.get("mask", 0))
+			Pathfinder.refresh_cell(c, r)
+			update_brick_visual(c, r)
+	elif kind == "base":
+		var team := int(payload.get("team", 0))
+		var base: Base = get_base(team)
+		if base:
+			base.hp = float(payload.get("hp", base.hp))
+			if base.hp <= 0.0 and base.alive:
+				base.destroy()
+	elif kind == "hit":
+		var uid := str(payload.get("target", ""))
+		var node = _units_by_id.get(uid, null)
+		if node != null and is_instance_valid(node) and owns_tank(node) and node.alive:
+			node.take_damage(float(payload.get("damage", 0.0)), int(payload.get("from_team", 1)))
+	elif kind == "creep":
+		_spawn_creep_from_net(payload)
