@@ -648,6 +648,31 @@ func get_minimap_rect() -> Rect2:
 	return minimap_rect
 
 
+func get_top_bar_height() -> float:
+	if top_bar and is_instance_valid(top_bar):
+		return top_bar.size.y
+	return 0.0
+
+
+func get_bottom_bar_top() -> float:
+	if bottom_bar and is_instance_valid(bottom_bar):
+		return bottom_bar.position.y
+	return get_viewport().get_visible_rect().size.y
+
+
+func pointer_blocks_camera_pan(mp: Vector2) -> bool:
+	if inv_panel and is_instance_valid(inv_panel) and inv_panel.visible:
+		if Rect2(inv_panel.global_position, inv_panel.size).has_point(mp):
+			return true
+	if shop_panel and is_instance_valid(shop_panel):
+		if Rect2(shop_panel.global_position, shop_panel.size).has_point(mp):
+			return true
+	if overlay_panel and is_instance_valid(overlay_panel):
+		if Rect2(overlay_panel.global_position, overlay_panel.size).has_point(mp):
+			return true
+	return false
+
+
 func _layout_combat_hud() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	if vp.x < 2.0 or vp.y < 2.0:

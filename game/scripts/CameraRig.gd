@@ -74,20 +74,30 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	var pan := Vector3.ZERO
 
-	# 边缘滚屏：鼠标靠近屏幕边缘时平移视角
+	# 边缘滚屏：鼠标靠近屏幕边缘时平移视角。
+	# 底栏会挡住战场下沿，向下看时以操作栏上沿作为滚屏边，不必再钻到屏幕最底。
 	if Global.game != null and Global.game.state == 1:
 		var mp := get_viewport().get_mouse_position()
-		var vs: Vector2 = get_viewport().size
+		var vs: Vector2 = get_viewport().get_visible_rect().size
+		if vs.x < 2.0 or vs.y < 2.0:
+			vs = Vector2(get_viewport().size)
 		if not _over_minimap(mp):
 			var e := edge_size
 			var speed := pan_speed * zoom
+			var top_edge := e
+			var bottom_edge := vs.y - e
+			var hud: HUD = Global.game.hud
+			if hud:
+				top_edge = maxf(e, hud.get_top_bar_height())
+				bottom_edge = minf(vs.y - e, hud.get_bottom_bar_top() - e)
 			if mp.x < e:
 				pan.x -= speed
 			elif mp.x > vs.x - e:
 				pan.x += speed
-			if mp.y < e:
+			var block_pan: bool = hud != null and hud.pointer_blocks_camera_pan(mp)
+			if mp.y < top_edge:
 				pan.z -= speed
-			elif mp.y > vs.y - e:
+			elif mp.y > vs.y - e or (mp.y > bottom_edge and not block_pan):
 				pan.z += speed
 
 	if pan.length() > 0.0:

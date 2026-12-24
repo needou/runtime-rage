@@ -187,7 +187,7 @@ func _physics_process(delta: float) -> void:
 
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
 	if attack_target != null and _target_distance(attack_target) <= base_range:
-		_face_towards(_target_position(attack_target))
+		_aim_barrel_at(_target_position(attack_target))
 		if attack_cooldown <= 0.0:
 			_fire_at(attack_target, base_damage * damage_mult, projectile_speed, 0, false)
 			attack_cooldown = base_attack_interval / attack_speed_mult
@@ -287,12 +287,45 @@ func _can_occupy(pos: Vector3) -> bool:
 
 
 func _face_towards(point: Vector3) -> void:
-	var d := point - global_position
+	_aim_turret(point, global_position)
+
+
+func _aim_turret(point: Vector3, origin: Vector3) -> void:
+	var d := point - origin
 	d.y = 0.0
 	if d.length() < 0.01:
 		return
 	if turret:
 		turret.rotation.y = atan2(d.x, d.z)
+
+
+func _muzzle_position() -> Vector3:
+	if barrel is MeshInstance3D and is_instance_valid(barrel):
+		var mi := barrel as MeshInstance3D
+		var aabb := mi.get_aabb()
+		var local := Vector3(
+			aabb.position.x + aabb.size.x * 0.5,
+			aabb.position.y + aabb.size.y * 0.5,
+			aabb.position.z + aabb.size.z
+		)
+		return mi.to_global(local)
+	if barrel != null and is_instance_valid(barrel):
+		return barrel.global_position
+	return global_position + Vector3(0.0, 0.62, 0.0)
+
+
+func _aim_barrel_at(point: Vector3) -> void:
+	_aim_turret(point, global_position)
+	_aim_turret(point, _muzzle_position())
+
+
+func _barrel_forward() -> Vector3:
+	if barrel != null and is_instance_valid(barrel):
+		var forward := barrel.global_transform.basis.z
+		forward.y = 0.0
+		if forward.length() > 0.01:
+			return forward.normalized()
+	return Vector3(0.0, 0.0, 1.0)
 
 
 # ---------------------------------------------------------------- 战斗
@@ -316,28 +349,39 @@ func set_attack_target(t: Node) -> void:
 func _fire_at(target: Node, damage: float, p_speed: float, pierce: int, freeze: bool) -> void:
 	if target == null or not is_instance_valid(target):
 		return
-	var start := global_position + Vector3(0, 0.62, 0)
 	var tp := _target_position(target)
-	var dir := (tp - start).normalized()
-	start += dir * 0.9
-	var b := Bullet.new()
-	Global.bullet_root.add_child(b)
-	b.setup(start, dir, team, damage, p_speed, pierce, freeze, self)
-	_play_fire_anim()
-	if Global.game:
-		Global.game.spawn_muzzle(start, dir, team, damage >= 36.0 or freeze)
-		Global.game.notify_local_fire(self, start, dir, damage, p_speed, pierce, freeze)
+	_aim_barrel_at(tp)
+	var start := _muzzle_position()
+	var aim := tp + Vector3(0.0, 0.45, 0.0)
+	var dir := aim - start
+	if dir.length() < 0.01:
+		dir = _barrel_forward()
+	else:
+		dir = dir.normalized()
+	_spawn_shot(start, dir, damage, p_speed, pierce, freeze)
 
 
 func fire_direction(dir: Vector3, damage: float, p_speed: float, pierce: int, freeze: bool) -> void:
-	var start := global_position + Vector3(0, 0.62, 0) + dir.normalized() * 0.9
+	var flat := dir
+	flat.y = 0.0
+	if flat.length() < 0.01:
+		flat = _barrel_forward()
+	else:
+		flat = flat.normalized()
+	_aim_barrel_at(global_position + flat * 12.0)
+	var start := _muzzle_position()
+	_spawn_shot(start, flat, damage, p_speed, pierce, freeze)
+
+
+func _spawn_shot(start: Vector3, dir: Vector3, damage: float, p_speed: float, pierce: int, freeze: bool) -> void:
+	var shot_dir := dir.normalized()
 	var b := Bullet.new()
 	Global.bullet_root.add_child(b)
-	b.setup(start, dir.normalized(), team, damage, p_speed, pierce, freeze, self)
+	b.setup(start, shot_dir, team, damage, p_speed, pierce, freeze, self)
 	_play_fire_anim()
 	if Global.game:
-		Global.game.spawn_muzzle(start, dir.normalized(), team, damage >= 36.0 or freeze)
-		Global.game.notify_local_fire(self, start, dir.normalized(), damage, p_speed, pierce, freeze)
+		Global.game.spawn_muzzle(start, shot_dir, team, damage >= 36.0 or freeze)
+		Global.game.notify_local_fire(self, start, shot_dir, damage, p_speed, pierce, freeze)
 
 
 func take_damage(amount: float, from_team: int) -> void:

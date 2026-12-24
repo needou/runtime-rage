@@ -4,6 +4,12 @@
 
 仓库：<https://github.com/needou/runtime-rage>
 
+## 截图
+
+![选择坦克：烈焰炮](docs/screenshots/select-cannon.jpg)
+
+![战斗界面](docs/screenshots/battle-hud.jpg)
+
 ## 运行
 
 1. 安装 [Godot 4.8](https://godotengine.org/) 和 Go。
@@ -57,6 +63,7 @@ game/scn/Main.tscn     主场景
 game/scripts/          游戏逻辑
 game/models/           坦克与场景模型
 game/textures/         地面、砖墙、树木等贴图
+docs/screenshots/      游戏截图
 server/                联网后台（Go）
 ```
 
